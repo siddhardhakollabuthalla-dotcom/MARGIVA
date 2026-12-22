@@ -244,76 +244,10 @@ export function AuthProvider({ children }) {
           }
         : {};
 
-    if (isSupabaseConfigured && supabase) {
-      // Security: user_metadata.requested_role is treated strictly as untrusted INTENT on the server.
-      // Any role other than 'Customer' ALWAYS starts locked as 'Pending' until Admin approves.
-      const { data, error } = await supabase.auth.signUp({
-        email: normalized,
-        password,
-        options: {
-          data: {
-            full_name,
-            phone: phone || '',
-            requested_role: role,
-            requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
-          },
-        },
-      });
-      if (error) throw new Error(error.message);
-
-      if (!data.session) {
-        savePendingRoleReq({
-          email: normalized,
-          requested_role: role,
-          full_name,
-          phone,
-          business_name,
-          address,
-          requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
-          ...driverExtra,
-        });
-        return {
-          needsEmailConfirmation: true,
-          needsApproval,
-          requestedRole: role,
-          email: normalized,
-        };
-      }
-
-      const reqRes = await api.post(
-        '/api/auth/supabase-request',
-        {
-          requested_role: role,
-          full_name,
-          phone,
-          business_name,
-          address,
-          requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
-          ...driverExtra,
-        },
-        data.session.access_token
-      );
-
-      if (reqRes.status === 'pending_approval') {
-        await supabase.auth.signOut();
-        sessionTokenRef.current = null;
-        setSession(null);
-        setUser(null);
-        setAuthProvider(null);
-        return {
-          pendingApproval: true,
-          requestedRole: role,
-          message: reqRes.message,
-          email: normalized,
-        };
-      }
-
-      sessionTokenRef.current = data.session.access_token;
-      setSession(data.session);
-      const profile = await syncProfileFromBackend(data.session.access_token, 'supabase');
-      return profile;
-    }
-
+    // Always register directly through the MARGIVA FastAPI backend (stored in Supabase PostgreSQL
+    // with bcrypt hashing & server-side approval workflow). This completely avoids Supabase Auth's
+    // built-in free-tier "email rate limit exceeded" (2–4 emails/hour) while preserving instant
+    // Customer onboarding and mandatory Admin approval for Drivers & Managers.
     const localData = await api.post('/api/auth/register', {
       email: normalized,
       password,
@@ -335,6 +269,8 @@ export function AuthProvider({ children }) {
         email: normalized,
       };
     }
+    sessionTokenRef.current = null;
+    setSession(null);
     setAuth(localData.access_token, localData.user);
     setUser(localData.user);
     setAuthProvider('local');
@@ -343,12 +279,19 @@ export function AuthProvider({ children }) {
 
   const resetPassword = async (email) => {
     if (!isSupabaseConfigured || !supabase) {
-      throw new Error('Password reset requires Supabase Auth configuration.');
+      throw new Error('Password reset emails are not configured. Contact your Administrator to reset your password.');
     }
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: window.location.origin,
     });
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (/rate limit/i.test(error.message)) {
+        throw new Error(
+          'Email rate limit reached on Supabase Auth. Ask the Administrator to reset your password in Admin Console, or configure custom SMTP in Supabase.'
+        );
+      }
+      throw new Error(error.message);
+    }
   };
 
   const updatePassword = async (newPassword) => {
