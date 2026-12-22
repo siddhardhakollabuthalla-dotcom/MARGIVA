@@ -22,8 +22,16 @@ from ..auth import (
 )
 from ..config import get_settings
 from ..database import get_db
-from ..models import Customer, Depot, Notification, Role, User
-from ..schemas import ChangePasswordRequest, RegisterResponse, SupabaseSyncRequest, TokenOut, UserLogin, UserOut, UserRegister
+from ..models import ApprovalHistory, Customer, Depot, Driver, Notification, Role, User, Vehicle, utcnow
+from ..schemas import (
+    ChangePasswordRequest,
+    RegisterResponse,
+    SupabaseSyncRequest,
+    TokenOut,
+    UserLogin,
+    UserOut,
+    UserRegister,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 optional_bearer = HTTPBearer(auto_error=False)
@@ -108,6 +116,73 @@ def list_signup_depots(db: Session = Depends(get_db)):
     return [{"id": d.id, "code": d.code, "name": d.name} for d in depots]
 
 
+def _attach_driver_and_vehicle(
+    db: Session,
+    user: User,
+    payload_phone: str | None,
+    license_number: str | None,
+    license_expiry_date,
+    experience_years: int | None,
+    emergency_contact: str | None,
+    vehicle_data,
+) -> Vehicle | None:
+    """Create linked Driver profile and optional Vehicle (verification_status='Pending') during signup."""
+    lic = (license_number or f"PEND-{uuid.uuid4().hex[:6].upper()}").strip().upper()
+    if license_number:
+        dup_lic = db.query(Driver).filter(Driver.license_number == lic).first()
+        if dup_lic and dup_lic.user_id != user.id:
+            raise HTTPException(status_code=400, detail="This driving licence number is already registered.")
+
+    driver = user.driver_profile
+    if not driver:
+        driver = Driver(
+            code=f"DRV-{uuid.uuid4().hex[:5].upper()}",
+            user_id=user.id,
+            full_name=user.full_name,
+            phone=payload_phone or user.phone or "Not provided",
+            license_number=lic,
+            license_expiry_date=license_expiry_date,
+            experience_years=experience_years if experience_years is not None else 1,
+            emergency_contact=emergency_contact,
+            status="Available",
+        )
+        db.add(driver)
+        db.flush()
+
+    if not vehicle_data:
+        return None
+
+    reg = vehicle_data.registration_number.strip().upper()
+    dup_veh = db.query(Vehicle).filter(Vehicle.registration_number == reg).first()
+    if dup_veh:
+        raise HTTPException(status_code=400, detail="This vehicle registration number is already registered.")
+
+    veh = Vehicle(
+        code=f"VEH-{uuid.uuid4().hex[:6].upper()}",
+        registration_number=reg,
+        vehicle_type=vehicle_data.vehicle_type,
+        manufacturer=vehicle_data.manufacturer,
+        model=vehicle_data.model,
+        manufacturing_year=vehicle_data.manufacturing_year,
+        max_capacity_tons=float(vehicle_data.max_capacity_tons),
+        current_cargo_tons=0.0,
+        num_axles=vehicle_data.num_axles,
+        length_m=vehicle_data.length_m,
+        width_m=vehicle_data.width_m,
+        height_m=vehicle_data.height_m,
+        ownership_type=vehicle_data.ownership_type or "Owned",
+        verification_status="Pending",
+        assigned_driver_id=driver.id,
+        assigned_depot_id=None,
+        latitude=16.5062,
+        longitude=80.6480,
+        status="Pending Verification",
+    )
+    db.add(veh)
+    db.flush()
+    return veh
+
+
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: UserRegister, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
@@ -145,6 +220,17 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
 
     if not needs_approval:
         _ensure_customer_profile(db, user, payload.business_name, payload.address)
+        db.add(
+            ApprovalHistory(
+                user_id=user.id,
+                action="Registered",
+                previous_status=None,
+                new_status="Approved",
+                requested_role="Customer",
+                assigned_role="Customer",
+                reason="Customer self-registration (no approval required).",
+            )
+        )
         db.commit()
         db.refresh(user)
         token = create_access_token(user.id, user.email, customer_role.name)
@@ -155,20 +241,53 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
             user=_user_out(user),
         )
 
-    # Notify Administrator for approval
+    veh = None
+    if requested == "Driver":
+        veh = _attach_driver_and_vehicle(
+            db,
+            user,
+            payload.phone,
+            payload.license_number,
+            payload.license_expiry_date,
+            payload.experience_years,
+            payload.emergency_contact,
+            payload.vehicle,
+        )
+
+    # Record audit history & rich Administrator notification
     depot_note = ""
     if depot_id:
         dep = db.query(Depot).filter(Depot.id == depot_id).first()
         if dep:
-            depot_note = f" for depot {dep.name} ({dep.code})"
+            depot_note = f" | Depot: {dep.name} ({dep.code})"
+    veh_note = ""
+    if veh:
+        veh_note = f" | Vehicle: {veh.registration_number} ({veh.vehicle_type}, {veh.max_capacity_tons} MT)"
+    reg_time = utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    db.add(
+        ApprovalHistory(
+            user_id=user.id,
+            action="Registered",
+            previous_status=None,
+            new_status="Pending",
+            requested_role=requested,
+            assigned_role="Customer",
+            reason=f"Submitted {requested} registration on {reg_time}{veh_note}{depot_note}.",
+        )
+    )
     db.add(
         Notification(
             target_role="Administrator",
             notif_type="warning",
-            title=f"Approval required: {requested} ({user.full_name})",
-            message=f"{email} requested {requested} access{depot_note}. Approve or reject in Admin console.",
+            title=f"Approval required: {requested} — {user.full_name}",
+            message=(
+                f"Applicant: {user.full_name} | Email: {email} | Phone: {payload.phone or '—'} | "
+                f"Role: {requested} | Registered: {reg_time}{depot_note}{veh_note}."
+            ),
             entity_type="user",
             entity_id=user.id,
+            related_vehicle_id=veh.id if veh else None,
+            action_page="admin",
         )
     )
     db.commit()
@@ -246,6 +365,17 @@ def register_supabase_role_request(
 
     if not needs_approval:
         _ensure_customer_profile(db, user, payload.business_name, payload.address)
+        db.add(
+            ApprovalHistory(
+                user_id=user.id,
+                action="Registered",
+                previous_status=None,
+                new_status="Approved",
+                requested_role="Customer",
+                assigned_role="Customer",
+                reason="Customer self-registration via Supabase Auth.",
+            )
+        )
         db.commit()
         db.refresh(user)
         return RegisterResponse(
@@ -254,14 +384,48 @@ def register_supabase_role_request(
             user=_user_out(user),
         )
 
+    veh = None
+    if requested == "Driver":
+        veh = _attach_driver_and_vehicle(
+            db,
+            user,
+            str(phone)[:40] if phone else None,
+            payload.license_number,
+            payload.license_expiry_date,
+            payload.experience_years,
+            payload.emergency_contact,
+            payload.vehicle,
+        )
+    reg_time = utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    veh_note = (
+        f" | Vehicle: {veh.registration_number} ({veh.vehicle_type}, {veh.max_capacity_tons} MT)"
+        if veh
+        else ""
+    )
+    db.add(
+        ApprovalHistory(
+            user_id=user.id,
+            action="Registered",
+            previous_status=None,
+            new_status="Pending",
+            requested_role=requested,
+            assigned_role="Customer",
+            reason=f"Submitted {requested} registration via Supabase on {reg_time}{veh_note}.",
+        )
+    )
     db.add(
         Notification(
             target_role="Administrator",
             notif_type="warning",
-            title=f"Approval required: {requested} ({user.full_name})",
-            message=f"{email} signed up via Supabase requesting {requested} access. Review in Admin console.",
+            title=f"Approval required: {requested} — {user.full_name}",
+            message=(
+                f"Applicant: {user.full_name} | Email: {email} | Phone: {phone or '—'} | "
+                f"Role: {requested} | Registered: {reg_time}{veh_note}."
+            ),
             entity_type="user",
             entity_id=user.id,
+            related_vehicle_id=veh.id if veh else None,
+            action_page="admin",
         )
     )
     db.commit()
@@ -276,17 +440,32 @@ def register_supabase_role_request(
 @router.post("/login", response_model=TokenOut)
 def login(payload: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No account found with this email address. Please register first.",
+        )
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect password. Please try again.",
+        )
     if user.approval_status == "Pending":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Your request for '{user.requested_role or 'elevated'}' access is pending Administrator approval.",
         )
     if user.approval_status == "Rejected":
+        reason = f" Reason: {user.rejection_reason}" if user.rejection_reason else ""
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your access request was declined by the Administrator.",
+            detail=f"Your access request was declined by the Administrator.{reason}",
+        )
+    if user.approval_status == "Suspended":
+        reason = f" Reason: {user.rejection_reason}" if user.rejection_reason else ""
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your account has been suspended by the Administrator.{reason}",
         )
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account access has been revoked by the Administrator.")

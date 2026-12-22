@@ -7,6 +7,9 @@ const DOT_STYLES = {
   Completed: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
   Recovered: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
   Confirmed: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
+  Approved: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
+  Verified: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
+  valid: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
   optimal: { dot: 'bg-[#15803D]', text: 'text-[#14532D]' },
 
   'In Transit': { dot: 'bg-[#1D4ED8]', text: 'text-[#1E3A8A]' },
@@ -32,6 +35,11 @@ const DOT_STYLES = {
 
   Breakdown: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
   Critical: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
+  Rejected: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
+  Suspended: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
+  expired: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
+  expiring_soon: { dot: 'bg-[#B45309]', text: 'text-[#78350F]', tint: 'bg-[#FEF3C7]/70 border-[#FDE68A]' },
+  'Pending Verification': { dot: 'bg-[#B45309]', text: 'text-[#78350F]', tint: 'bg-[#FEF3C7]/70 border-[#FDE68A]' },
   Disrupted: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },
   Cancelled: { dot: 'bg-[#78716C]', text: 'text-[#57534E]' },
   Unresolved: { dot: 'bg-[#B91C1C]', text: 'text-[#991B1B]', tint: 'bg-[#FEE2E2]/80 border-[#FECACA]' },

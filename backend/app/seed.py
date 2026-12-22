@@ -277,6 +277,8 @@ def seed_database(db: Session, force_reset: bool = False, include_demo: bool = F
         ),
     ]
     db.add_all(vehicles)
+    for _v in vehicles:
+        _v.verification_status = "Verified"
     db.flush()
 
     # 5. Goods Catalog (6 categories with strict vehicle-cargo compatibility)

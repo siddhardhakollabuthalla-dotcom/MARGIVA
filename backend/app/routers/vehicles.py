@@ -74,11 +74,14 @@ def create_vehicle(
 ):
     if db.query(Vehicle).filter(Vehicle.registration_number == payload.registration_number).first():
         raise HTTPException(status_code=400, detail="Registration number already exists.")
-    if not db.query(Depot).filter(Depot.id == payload.assigned_depot_id).first():
+    if payload.assigned_depot_id and not db.query(Depot).filter(Depot.id == payload.assigned_depot_id).first():
         raise HTTPException(status_code=404, detail="Assigned depot not found.")
     if payload.assigned_driver_id and not db.query(Driver).filter(Driver.id == payload.assigned_driver_id).first():
         raise HTTPException(status_code=404, detail="Assigned driver not found.")
-    v = Vehicle(**payload.model_dump())
+    data = payload.model_dump()
+    if not data.get("verification_status"):
+        data["verification_status"] = "Verified"
+    v = Vehicle(**data)
     db.add(v)
     db.commit()
     db.refresh(v)

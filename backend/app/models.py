@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -52,6 +53,9 @@ class User(Base):
     approval_status = Column(String(20), default="Approved", nullable=False)
     requested_role = Column(String(50), nullable=True)
     requested_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
     customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
     permissions = Column(JSON, default=dict, nullable=False)
     managed_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
@@ -96,6 +100,8 @@ class Driver(Base):
     full_name = Column(String(150), nullable=False)
     phone = Column(String(40), nullable=False)
     license_number = Column(String(80), unique=True, nullable=False)
+    license_expiry_date = Column(Date, nullable=True)
+    emergency_contact = Column(String(40), nullable=True)
     experience_years = Column(Integer, default=1, nullable=False)
     status = Column(String(40), default="Available", nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -124,7 +130,19 @@ class Vehicle(Base):
     current_cargo_tons = Column(Float, default=0.0, nullable=False)
     fuel_efficiency_km_per_l = Column(Float, default=4.0, nullable=False)
     assigned_driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
-    assigned_depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    assigned_depot_id = Column(Integer, ForeignKey("depots.id"), nullable=True)
+    manufacturer = Column(String(100), nullable=True)
+    model = Column(String(100), nullable=True)
+    manufacturing_year = Column(Integer, nullable=True)
+    num_axles = Column(Integer, nullable=True)
+    length_m = Column(Float, nullable=True)
+    width_m = Column(Float, nullable=True)
+    height_m = Column(Float, nullable=True)
+    ownership_type = Column(String(30), default="Owned", nullable=False)
+    verification_status = Column(String(20), default="Pending", nullable=False)
+    verification_notes = Column(Text, nullable=True)
+    verified_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
     speed_kmh = Column(Float, default=0.0, nullable=False)
@@ -141,6 +159,7 @@ class Vehicle(Base):
     depot = relationship("Depot", back_populates="vehicles")
     driver = relationship("Driver", back_populates="assigned_vehicles")
     cargo_items = relationship("Cargo", back_populates="vehicle")
+    documents = relationship("VehicleDocument", back_populates="vehicle", cascade="all, delete-orphan")
 
     @property
     def remaining_capacity_tons(self) -> float:
@@ -464,6 +483,8 @@ class Notification(Base):
     message = Column(Text, nullable=False)
     entity_type = Column(String(40), nullable=True)
     entity_id = Column(Integer, nullable=True)
+    action_page = Column(String(60), nullable=True)
+    related_vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -482,3 +503,46 @@ class DeliveryHistory(Base):
     recorded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     delivery = relationship("Delivery", back_populates="history")
+
+
+# 21. approval_history (immutable admin approval/rejection/suspension audit trail)
+class ApprovalHistory(Base):
+    __tablename__ = "approval_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(30), nullable=False)
+    previous_status = Column(String(20), nullable=True)
+    new_status = Column(String(20), nullable=False)
+    requested_role = Column(String(50), nullable=True)
+    assigned_role = Column(String(50), nullable=True)
+    reason = Column(Text, nullable=True)
+    acted_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    user = relationship("User", foreign_keys=[user_id])
+    actor = relationship("User", foreign_keys=[acted_by_user_id])
+
+
+# 22. vehicle_documents (private DB storage — never exposed via public URL)
+class VehicleDocument(Base):
+    __tablename__ = "vehicle_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
+    document_type = Column(String(60), nullable=False)
+    file_name = Column(String(255), nullable=False)
+    content_type = Column(String(100), nullable=False)
+    file_size_bytes = Column(Integer, nullable=False)
+    file_bytes = Column(LargeBinary, nullable=False)
+    expiry_date = Column(Date, nullable=True, index=True)
+    verification_status = Column(String(20), default="Pending", nullable=False)
+    verification_notes = Column(Text, nullable=True)
+    verified_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    uploaded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    vehicle = relationship("Vehicle", back_populates="documents")
+    driver = relationship("Driver")

@@ -131,8 +131,16 @@ async def run_optimization(
             "fuel_efficiency_km_per_l": v.fuel_efficiency_km_per_l,
             "assigned_depot_id": v.assigned_depot_id,
             "status": v.status,
+            "verification_status": v.verification_status or "Verified",
+            "num_axles": v.num_axles,
+            "length_m": v.length_m,
+            "width_m": v.width_m,
+            "height_m": v.height_m,
         }
         for v in vehicles
+        if v.assigned_depot_id is not None
+        and v.status != "Pending Verification"
+        and (v.verification_status or "Verified") == "Verified"
     ]
     orders_data = [
         {

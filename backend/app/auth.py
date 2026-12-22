@@ -345,9 +345,16 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
                 detail=f"Your request for '{u.requested_role or 'elevated'}' access is pending Administrator approval.",
             )
         if u.approval_status == "Rejected":
+            reason = f" Reason: {u.rejection_reason}" if u.rejection_reason else ""
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Your access request was declined by the Administrator.",
+                detail=f"Your access request was declined by the Administrator.{reason}",
+            )
+        if u.approval_status == "Suspended":
+            reason = f" Reason: {u.rejection_reason}" if u.rejection_reason else ""
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your account has been suspended by the Administrator.{reason}",
             )
         if not u.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
@@ -460,9 +467,16 @@ def get_current_user(
             detail=f"Your request for '{user.requested_role or 'elevated'}' access is pending Administrator approval.",
         )
     if user.approval_status == "Rejected":
+        reason = f" Reason: {user.rejection_reason}" if user.rejection_reason else ""
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your access request was declined by the Administrator.",
+            detail=f"Your access request was declined by the Administrator.{reason}",
+        )
+    if user.approval_status == "Suspended":
+        reason = f" Reason: {user.rejection_reason}" if user.rejection_reason else ""
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your account has been suspended by the Administrator.{reason}",
         )
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive.")

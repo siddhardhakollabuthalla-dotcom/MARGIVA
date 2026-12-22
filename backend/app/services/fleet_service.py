@@ -99,17 +99,39 @@ def serialize_depot(depot: Depot) -> Dict:
 
 
 def serialize_vehicle(vehicle: Vehicle, include_cargo: bool = False) -> Dict:
+    from datetime import date as _date
+
+    docs = vehicle.documents or []
+    today = _date.today()
+    expired_docs = sum(1 for doc in docs if doc.expiry_date and doc.expiry_date < today)
+    expiring_docs = sum(
+        1 for doc in docs if doc.expiry_date and 0 <= (doc.expiry_date - today).days <= 30
+    )
     data = {
         "id": vehicle.id,
         "code": vehicle.code,
         "registration_number": vehicle.registration_number,
         "vehicle_type": vehicle.vehicle_type,
+        "manufacturer": vehicle.manufacturer,
+        "model": vehicle.model,
+        "manufacturing_year": vehicle.manufacturing_year,
         "max_capacity_tons": round(vehicle.max_capacity_tons, 2),
         "current_cargo_tons": round(vehicle.current_cargo_tons, 2),
         "remaining_capacity_tons": vehicle.remaining_capacity_tons,
         "utilization_pct": round((vehicle.current_cargo_tons / vehicle.max_capacity_tons) * 100.0, 1)
         if vehicle.max_capacity_tons > 0
         else 0.0,
+        "num_axles": vehicle.num_axles,
+        "length_m": vehicle.length_m,
+        "width_m": vehicle.width_m,
+        "height_m": vehicle.height_m,
+        "ownership_type": vehicle.ownership_type or "Owned",
+        "verification_status": vehicle.verification_status or "Pending",
+        "verification_notes": vehicle.verification_notes,
+        "verified_at": vehicle.verified_at.isoformat() if vehicle.verified_at else None,
+        "document_count": len(docs),
+        "expired_doc_count": expired_docs,
+        "expiring_doc_count": expiring_docs,
         "fuel_efficiency_km_per_l": vehicle.fuel_efficiency_km_per_l,
         "assigned_driver_id": vehicle.assigned_driver_id,
         "driver_name": vehicle.driver.full_name if vehicle.driver else None,
@@ -199,10 +221,15 @@ def assign_cargo_to_vehicle_tx(
 ) -> Cargo:
     """Create a cargo record atomically enforcing compatibility, capacity, and inventory checks."""
     if vehicle is not None:
-        if vehicle.status in {"Breakdown", "Under Maintenance"}:
+        if vehicle.status in {"Breakdown", "Under Maintenance", "Pending Verification"}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vehicle {vehicle.registration_number} is '{vehicle.status}' and cannot be loaded.",
+            )
+        if vehicle.verification_status == "Rejected":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Vehicle {vehicle.registration_number} failed verification and cannot be assigned cargo.",
             )
         compat = goods.compatible_vehicle_types or DEFAULT_CARGO_COMPATIBILITY.get(goods.category)
         if not is_vehicle_compatible_with_goods(vehicle.vehicle_type, goods.category, compat):

@@ -4,6 +4,17 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
+const VEHICLE_TYPES = [
+  'Standard truck',
+  'Heavy-duty truck',
+  'Low-bed trailer',
+  'High-bed trailer',
+  'Flatbed trailer',
+  'Container truck',
+  'Multi-axle trailer',
+  'Other',
+];
+
 const SIGNUP_ROLES = [
   { value: 'Customer', label: 'User (Customer)', requiresApproval: false, hint: 'Instant access to place orders & track deliveries.' },
   { value: 'Driver', label: 'Driver', requiresApproval: true, hint: 'Requires Administrator approval before sign-in.' },
@@ -25,6 +36,24 @@ export default function LoginPage() {
   const [address, setAddress] = useState('');
   const [depotId, setDepotId] = useState('');
   const [depots, setDepots] = useState([]);
+  // Driver + Vehicle registration fields
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [licenseExpiry, setLicenseExpiry] = useState('');
+  const [experienceYears, setExperienceYears] = useState('2');
+  const [emergencyContact, setEmergencyContact] = useState('');
+  const [vehForm, setVehForm] = useState({
+    registration_number: '',
+    vehicle_type: 'High-bed trailer',
+    manufacturer: '',
+    model: '',
+    manufacturing_year: '',
+    max_capacity_tons: '',
+    num_axles: '',
+    length_m: '',
+    width_m: '',
+    height_m: '',
+    ownership_type: 'Owned',
+  });
   const [confirmationEmail, setConfirmationEmail] = useState(null);
   const [pendingInfo, setPendingInfo] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -50,6 +79,22 @@ export default function LoginPage() {
         await login(email, password);
         toast.success('Signed in', 'Welcome to MARGVIA.');
       } else if (mode === 'register') {
+        const vehiclePayload =
+          selectedRole === 'Driver' && vehForm.registration_number.trim() && vehForm.max_capacity_tons
+            ? {
+                registration_number: vehForm.registration_number.trim().toUpperCase(),
+                vehicle_type: vehForm.vehicle_type,
+                manufacturer: vehForm.manufacturer.trim() || undefined,
+                model: vehForm.model.trim() || undefined,
+                manufacturing_year: vehForm.manufacturing_year ? Number(vehForm.manufacturing_year) : undefined,
+                max_capacity_tons: Number(vehForm.max_capacity_tons),
+                num_axles: vehForm.num_axles ? Number(vehForm.num_axles) : undefined,
+                length_m: vehForm.length_m ? Number(vehForm.length_m) : undefined,
+                width_m: vehForm.width_m ? Number(vehForm.width_m) : undefined,
+                height_m: vehForm.height_m ? Number(vehForm.height_m) : undefined,
+                ownership_type: vehForm.ownership_type,
+              }
+            : undefined;
         const res = await register({
           email,
           password,
@@ -59,6 +104,11 @@ export default function LoginPage() {
           business_name: selectedRole === 'Customer' ? businessName : undefined,
           address: selectedRole === 'Customer' ? address : undefined,
           requested_depot_id: selectedRole === 'Depot Manager' ? depotId : undefined,
+          license_number: selectedRole === 'Driver' ? licenseNumber.trim() : undefined,
+          license_expiry_date: selectedRole === 'Driver' ? licenseExpiry || undefined : undefined,
+          experience_years: selectedRole === 'Driver' ? experienceYears : undefined,
+          emergency_contact: selectedRole === 'Driver' ? emergencyContact.trim() || undefined : undefined,
+          vehicle: vehiclePayload,
         });
         if (res?.pendingApproval) {
           setPendingInfo(res);
@@ -244,6 +294,93 @@ export default function LoginPage() {
                           <div>
                             <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Delivery address (opt.)</label>
                             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city" className="input-dark" />
+                          </div>
+                        )}
+
+                        {selectedRole === 'Driver' && (
+                          <div className="p-3 rounded-md border border-[#DFDBD2] bg-[#FAF9F6] space-y-2.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4F4D47]">
+                              Driver licence details
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Licence number *</label>
+                                <input required value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} placeholder="AP16-2020-..." className="input-dark py-1.5 text-xs font-mono" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Licence expiry</label>
+                                <input type="date" value={licenseExpiry} onChange={(e) => setLicenseExpiry(e.target.value)} className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Experience (yrs)</label>
+                                <input type="number" min="0" max="60" value={experienceYears} onChange={(e) => setExperienceYears(e.target.value)} className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Emergency contact</label>
+                                <input value={emergencyContact} onChange={(e) => setEmergencyContact(e.target.value)} placeholder="+91-..." className="input-dark py-1.5 text-xs" />
+                              </div>
+                            </div>
+
+                            <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4F4D47] pt-1 border-t border-[#E2DFD7]">
+                              Vehicle information (required for review)
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Reg. number *</label>
+                                <input required value={vehForm.registration_number} onChange={(e) => setVehForm({ ...vehForm, registration_number: e.target.value })} placeholder="AP39TA1234" className="input-dark py-1.5 text-xs font-mono uppercase" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Category *</label>
+                                <select value={vehForm.vehicle_type} onChange={(e) => setVehForm({ ...vehForm, vehicle_type: e.target.value })} className="input-dark py-1.5 text-xs">
+                                  {VEHICLE_TYPES.map((vt) => <option key={vt} value={vt}>{vt}</option>)}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Manufacturer</label>
+                                <input value={vehForm.manufacturer} onChange={(e) => setVehForm({ ...vehForm, manufacturer: e.target.value })} placeholder="Tata / Ashok Leyland" className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Model</label>
+                                <input value={vehForm.model} onChange={(e) => setVehForm({ ...vehForm, model: e.target.value })} placeholder="Prima 5530.S" className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Capacity (MT) *</label>
+                                <input required type="number" min="0.5" step="0.5" value={vehForm.max_capacity_tons} onChange={(e) => setVehForm({ ...vehForm, max_capacity_tons: e.target.value })} placeholder="35" className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Ownership</label>
+                                <select value={vehForm.ownership_type} onChange={(e) => setVehForm({ ...vehForm, ownership_type: e.target.value })} className="input-dark py-1.5 text-xs">
+                                  <option value="Owned">Owned</option>
+                                  <option value="Leased">Leased</option>
+                                  <option value="Attached">Attached</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Year</label>
+                                <input type="number" min="1985" max="2030" value={vehForm.manufacturing_year} onChange={(e) => setVehForm({ ...vehForm, manufacturing_year: e.target.value })} placeholder="2023" className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Axles</label>
+                                <input type="number" min="2" max="20" value={vehForm.num_axles} onChange={(e) => setVehForm({ ...vehForm, num_axles: e.target.value })} placeholder="6" className="input-dark py-1.5 text-xs" />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Length (m)</label>
+                                <input type="number" step="0.1" min="1" value={vehForm.length_m} onChange={(e) => setVehForm({ ...vehForm, length_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Width (m)</label>
+                                <input type="number" step="0.1" min="1" value={vehForm.width_m} onChange={(e) => setVehForm({ ...vehForm, width_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                              </div>
+                              <div>
+                                <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Height (m)</label>
+                                <input type="number" step="0.1" min="1" value={vehForm.height_m} onChange={(e) => setVehForm({ ...vehForm, height_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                              </div>
+                            </div>
+                            <p className="text-[10px] text-[#6E6B63]">
+                              After approval, upload RC, Insurance, FC, Permit, PUC &amp; Licence inside your Driver Dashboard.
+                            </p>
                           </div>
                         )}
                       </>

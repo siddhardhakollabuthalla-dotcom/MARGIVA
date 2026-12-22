@@ -87,14 +87,20 @@ export function AuthProvider({ children }) {
           if (active) setSession(data.session);
           try {
             await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email);
-          } catch {
-            // Backend unreachable or token invalid
-            await supabase.auth.signOut();
-            sessionTokenRef.current = null;
-            if (active) {
-              setSession(null);
-              setUser(null);
-              setAuthProvider(null);
+          } catch (err) {
+            const msg = String(err?.message || '').toLowerCase();
+            // Only force sign-out when access is explicitly denied/pending/expired,
+            // NOT on transient cold-start network errors after a page refresh.
+            if (/(pending|declined|rejected|suspended|disabled|expired|invalid|authentication)/i.test(msg)) {
+              await supabase.auth.signOut();
+              sessionTokenRef.current = null;
+              if (active) {
+                setSession(null);
+                setUser(null);
+                setAuthProvider(null);
+              }
+            } else if (active) {
+              setAuthProvider('supabase');
             }
           }
           if (active) setLoading(false);
@@ -210,9 +216,25 @@ export function AuthProvider({ children }) {
     business_name,
     address,
     requested_depot_id,
+    license_number,
+    license_expiry_date,
+    experience_years,
+    emergency_contact,
+    vehicle,
   }) => {
     const normalized = email.trim().toLowerCase();
     const needsApproval = role !== 'Customer';
+
+    const driverExtra =
+      role === 'Driver'
+        ? {
+            license_number: license_number || undefined,
+            license_expiry_date: license_expiry_date || undefined,
+            experience_years: experience_years !== undefined && experience_years !== '' ? Number(experience_years) : undefined,
+            emergency_contact: emergency_contact || undefined,
+            vehicle: vehicle || undefined,
+          }
+        : {};
 
     if (isSupabaseConfigured && supabase) {
       // Security: user_metadata.requested_role is treated strictly as untrusted INTENT on the server.
@@ -232,7 +254,6 @@ export function AuthProvider({ children }) {
       if (error) throw new Error(error.message);
 
       if (!data.session) {
-        // Persist role-request intent so it is submitted right after email confirmation
         savePendingRoleReq({
           email: normalized,
           requested_role: role,
@@ -241,6 +262,7 @@ export function AuthProvider({ children }) {
           business_name,
           address,
           requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+          ...driverExtra,
         });
         return {
           needsEmailConfirmation: true,
@@ -259,6 +281,7 @@ export function AuthProvider({ children }) {
           business_name,
           address,
           requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+          ...driverExtra,
         },
         data.session.access_token
       );
@@ -292,6 +315,7 @@ export function AuthProvider({ children }) {
       business_name,
       address,
       requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+      ...driverExtra,
     });
     if (localData.status === 'pending_approval' || !localData.access_token) {
       return {

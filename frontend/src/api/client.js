@@ -128,6 +128,43 @@ export const api = {
   post: (path, body, token) => apiRequest(path, { method: 'POST', body: JSON.stringify(body ?? {}), token }),
   put: (path, body, token) => apiRequest(path, { method: 'PUT', body: JSON.stringify(body ?? {}), token }),
   del: (path, token) => apiRequest(path, { method: 'DELETE', token }),
+  uploadForm: async (path, formData, token) => {
+    const t = token ?? getToken();
+    const res = await fetch(buildUrl(path), {
+      method: 'POST',
+      headers: t ? { Authorization: `Bearer ${t}` } : {},
+      body: formData,
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok) {
+      let msg = `Upload failed (${res.status})`;
+      if (contentType.includes('application/json')) {
+        const b = await res.json();
+        if (typeof b.detail === 'string') msg = b.detail;
+      }
+      throw new Error(msg);
+    }
+    return contentType.includes('application/json') ? res.json() : res.text();
+  },
+  openPrivateFile: async (path, fallbackName = 'document') => {
+    const token = getToken();
+    const res = await fetch(buildUrl(path), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Unable to open file (${res.status})`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  },
   downloadCsv: async () => {
     const token = getToken();
     const res = await fetch(buildUrl('/api/analytics/export/csv'), {

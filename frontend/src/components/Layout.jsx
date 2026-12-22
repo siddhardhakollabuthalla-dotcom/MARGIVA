@@ -314,13 +314,31 @@ export default function Layout({
                       <div className="p-4 text-xs text-[#6E6B63] text-center">No alerts.</div>
                     ) : (
                       notifications.map((n) => (
-                        <div key={n.id} className={`p-3 text-xs ${n.is_read ? 'opacity-60' : 'bg-[#FAF9F6]'}`}>
+                        <button
+                          type="button"
+                          key={n.id}
+                          onClick={async () => {
+                            if (!n.is_read) {
+                              await api.put(`/api/notifications/${n.id}/read`).catch(() => {});
+                              setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
+                            }
+                            if (n.action_page) {
+                              onNavigate(n.action_page);
+                              setNotifOpen(false);
+                            }
+                          }}
+                          className={`w-full text-left p-3 text-xs hover:bg-[#F3F1EB] transition-colors ${n.is_read ? 'opacity-65' : 'bg-[#FAF9F6]'}`}
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-[#141413]">{n.title}</span>
                             {n.notif_type === 'emergency' && <StatusBadge status="Critical" />}
                           </div>
                           <div className="text-[#5D5B55] mt-1 leading-snug">{n.message}</div>
-                        </div>
+                          <div className="text-[10px] text-[#8A877F] mt-1 font-mono">
+                            {new Date(n.created_at).toLocaleString()}
+                            {n.action_page ? ` · Open ${n.action_page}` : ''}
+                          </div>
+                        </button>
                       ))
                     )}
                   </div>

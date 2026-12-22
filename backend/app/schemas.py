@@ -12,6 +12,20 @@ from pydantic import BaseModel, ConfigDict, Field
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
+class DriverVehicleRegistration(BaseModel):
+    registration_number: str = Field(min_length=3, max_length=40)
+    vehicle_type: str = Field(min_length=2, max_length=60)
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+    manufacturing_year: Optional[int] = Field(default=None, ge=1980, le=2035)
+    max_capacity_tons: float = Field(gt=0, le=500)
+    num_axles: Optional[int] = Field(default=None, ge=1, le=24)
+    length_m: Optional[float] = Field(default=None, gt=0, le=60)
+    width_m: Optional[float] = Field(default=None, gt=0, le=10)
+    height_m: Optional[float] = Field(default=None, gt=0, le=10)
+    ownership_type: str = Field(default="Owned")
+
+
 class UserRegister(BaseModel):
     email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
     full_name: str = Field(min_length=2, max_length=150)
@@ -21,6 +35,12 @@ class UserRegister(BaseModel):
     business_name: Optional[str] = None
     address: Optional[str] = None
     requested_depot_id: Optional[int] = None
+    # Driver registration details
+    license_number: Optional[str] = None
+    license_expiry_date: Optional[date] = None
+    experience_years: Optional[int] = Field(default=None, ge=0, le=70)
+    emergency_contact: Optional[str] = None
+    vehicle: Optional[DriverVehicleRegistration] = None
 
 
 class UserLogin(BaseModel):
@@ -70,12 +90,29 @@ class SupabaseSyncRequest(BaseModel):
     business_name: Optional[str] = None
     address: Optional[str] = None
     requested_depot_id: Optional[int] = None
+    license_number: Optional[str] = None
+    license_expiry_date: Optional[date] = None
+    experience_years: Optional[int] = Field(default=None, ge=0, le=70)
+    emergency_contact: Optional[str] = None
+    vehicle: Optional[DriverVehicleRegistration] = None
 
 
 class ApprovalActionRequest(BaseModel):
     role: Optional[str] = None
     managed_depot_id: Optional[int] = None
     notes: Optional[str] = None
+    rejection_reason: Optional[str] = None
+
+
+class VehicleVerificationUpdate(BaseModel):
+    verification_status: str = Field(pattern="^(Pending|Verified|Rejected)$")
+    verification_notes: Optional[str] = None
+    assigned_depot_id: Optional[int] = None
+
+
+class DocumentVerificationUpdate(BaseModel):
+    verification_status: str = Field(pattern="^(Pending|Verified|Rejected)$")
+    verification_notes: Optional[str] = None
 
 
 # --- Depots ---
@@ -132,12 +169,21 @@ class VehicleCreate(BaseModel):
     code: str = Field(min_length=2, max_length=30)
     registration_number: str = Field(min_length=3, max_length=40)
     vehicle_type: str
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+    manufacturing_year: Optional[int] = Field(default=None, ge=1980, le=2035)
     max_capacity_tons: float = Field(gt=0)
+    num_axles: Optional[int] = Field(default=None, ge=1, le=24)
+    length_m: Optional[float] = Field(default=None, gt=0, le=60)
+    width_m: Optional[float] = Field(default=None, gt=0, le=10)
+    height_m: Optional[float] = Field(default=None, gt=0, le=10)
+    ownership_type: str = "Owned"
+    verification_status: Optional[str] = None
     fuel_efficiency_km_per_l: float = Field(default=4.0, gt=0)
     assigned_driver_id: Optional[int] = None
-    assigned_depot_id: int
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    assigned_depot_id: Optional[int] = None
+    latitude: float = Field(default=16.5062, ge=-90, le=90)
+    longitude: float = Field(default=80.6480, ge=-180, le=180)
     status: str = "Available"
     last_maintenance_date: Optional[date] = None
     next_maintenance_date: Optional[date] = None
@@ -146,7 +192,15 @@ class VehicleCreate(BaseModel):
 
 class VehicleUpdate(BaseModel):
     vehicle_type: Optional[str] = None
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+    manufacturing_year: Optional[int] = Field(default=None, ge=1980, le=2035)
     max_capacity_tons: Optional[float] = Field(default=None, gt=0)
+    num_axles: Optional[int] = Field(default=None, ge=1, le=24)
+    length_m: Optional[float] = Field(default=None, gt=0, le=60)
+    width_m: Optional[float] = Field(default=None, gt=0, le=10)
+    height_m: Optional[float] = Field(default=None, gt=0, le=10)
+    ownership_type: Optional[str] = None
     fuel_efficiency_km_per_l: Optional[float] = Field(default=None, gt=0)
     assigned_driver_id: Optional[int] = None
     assigned_depot_id: Optional[int] = None

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Building2, Check, CheckCircle2, Clock, KeyRound, Mail, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
+import { Ban, Building2, Check, CheckCircle2, Clock, Eye, FileText, History, KeyRound, Mail, RefreshCw, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
 import { api } from '../api/client';
 import { LoadingState } from '../components/EmptyState';
 import Modal from '../components/Modal';
@@ -23,6 +23,11 @@ export default function AdminDashboardPage({ onNavigate }) {
   // Admin self password change modal
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdForm, setPwdForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
+
+  // Reject / Suspend reason modal
+  const [reasonModal, setReasonModal] = useState(null); // { mode: 'reject' | 'suspend', user }
+  const [reasonText, setReasonText] = useState('');
+  const [vehDepotChoice, setVehDepotChoice] = useState({});
 
   const handleChangeOwnPassword = async (e) => {
     e.preventDefault();
@@ -167,17 +172,95 @@ export default function AdminDashboardPage({ onNavigate }) {
     }
   };
 
-  const handleRejectRequest = async (req) => {
-    if (!window.confirm(`Reject ${req.requested_role} request from ${req.email}?`)) return;
-    setBusyKey(`reject-${req.id}`);
+  const handleRejectRequest = (req) => {
+    setReasonText('');
+    setReasonModal({ mode: 'reject', user: req });
+  };
+
+  const handleSuspendUser = (u) => {
+    setReasonText('');
+    setReasonModal({ mode: 'suspend', user: u });
+  };
+
+  const handleSubmitReason = async (e) => {
+    e.preventDefault();
+    if (!reasonModal) return;
+    const { mode, user } = reasonModal;
+    setBusyKey(`reason-${user.id}`);
     try {
-      await api.post(`/api/admin/requests/${req.id}/reject`, {
-        notes: 'Declined from Admin console',
+      const endpoint =
+        mode === 'reject'
+          ? `/api/admin/requests/${user.id}/reject`
+          : `/api/admin/users/${user.id}/suspend`;
+      await api.post(endpoint, {
+        rejection_reason: reasonText.trim() || undefined,
+        notes: reasonText.trim() || undefined,
       });
-      toast.warning('Request rejected', `${req.email} was declined.`);
+      toast.warning(
+        mode === 'reject' ? 'Request rejected' : 'Account suspended',
+        `${user.email} is now blocked from signing in.`
+      );
+      setReasonModal(null);
       await load();
     } catch (err) {
-      toast.error('Reject failed', err.message);
+      toast.error('Action failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleVerifyVehicle = async (veh, verification_status) => {
+    const notes = window.prompt(
+      `${verification_status} note for ${veh.registration_number} (optional):`,
+      veh.verification_notes || ''
+    );
+    if (notes === null) return;
+    setBusyKey(`veh-${veh.id}`);
+    try {
+      const chosenDepot = vehDepotChoice[veh.id];
+      await api.put(`/api/admin/vehicles/${veh.id}/verify`, {
+        verification_status,
+        verification_notes: notes.trim() || undefined,
+        assigned_depot_id: chosenDepot ? Number(chosenDepot) : undefined,
+      });
+      toast.success(`Vehicle ${verification_status}`, veh.registration_number);
+      await load();
+    } catch (err) {
+      toast.error('Verification failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleVerifyDocument = async (doc, verification_status) => {
+    const notes = window.prompt(
+      `${verification_status} note for ${doc.document_type} (${doc.vehicle_registration || ''}):`,
+      doc.verification_notes || ''
+    );
+    if (notes === null) return;
+    setBusyKey(`doc-${doc.id}`);
+    try {
+      await api.put(`/api/admin/documents/${doc.id}/verify`, {
+        verification_status,
+        verification_notes: notes.trim() || undefined,
+      });
+      toast.success(`Document ${verification_status}`, doc.document_type);
+      await load();
+    } catch (err) {
+      toast.error('Verification failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleScanExpiry = async () => {
+    setBusyKey('scan-expiry');
+    try {
+      const res = await api.post('/api/documents/check-expiry');
+      toast.success('Expiry scan complete', `${res.notifications_created} new alert(s) generated across ${res.checked} document(s).`);
+      await load();
+    } catch (err) {
+      toast.error('Scan failed', err.message);
     } finally {
       setBusyKey('');
     }
@@ -185,7 +268,7 @@ export default function AdminDashboardPage({ onNavigate }) {
 
   if (loading || !data) return <LoadingState text="Loading admin console…" />;
 
-  const { kpis, permission_catalog, pending_requests = [], drivers, depots, users, roles } = data;
+  const { kpis, permission_catalog, pending_requests = [], drivers, depots, vehicles = [], documents = [], approval_history = [], users, roles } = data;
   const driverPerms = permission_catalog.filter((p) => p.scope === 'driver' || p.scope === 'both');
   const depotPerms = permission_catalog.filter((p) => p.scope === 'depot' || p.scope === 'both');
 
@@ -263,6 +346,40 @@ export default function AdminDashboardPage({ onNavigate }) {
           <Building2 className="w-3.5 h-3.5" /> Depot accounts ({depots.length})
         </button>
         <button
+          onClick={() => setTab('vehicles')}
+          className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
+            tab === 'vehicles' ? 'bg-[#141413] text-white' : 'text-[#5D5B55] hover:text-[#141413]'
+          }`}
+        >
+          <Truck className="w-3.5 h-3.5" /> Vehicles ({vehicles.length})
+          {(kpis.pending_vehicles || 0) > 0 && (
+            <span className="px-1.5 py-[1px] rounded-[3px] text-[10px] font-bold bg-[#B45309] text-white tabular-nums">
+              {kpis.pending_vehicles}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setTab('documents')}
+          className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
+            tab === 'documents' ? 'bg-[#141413] text-white' : 'text-[#5D5B55] hover:text-[#141413]'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" /> Documents ({documents.length})
+          {((kpis.pending_documents || 0) + (kpis.expired_documents || 0)) > 0 && (
+            <span className="px-1.5 py-[1px] rounded-[3px] text-[10px] font-bold bg-[#B91C1C] text-white tabular-nums">
+              {(kpis.pending_documents || 0) + (kpis.expired_documents || 0)}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setTab('history')}
+          className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
+            tab === 'history' ? 'bg-[#141413] text-white' : 'text-[#5D5B55] hover:text-[#141413]'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" /> History ({approval_history.length})
+        </button>
+        <button
           onClick={() => setTab('users')}
           className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
             tab === 'users' ? 'bg-[#141413] text-white' : 'text-[#5D5B55] hover:text-[#141413]'
@@ -291,6 +408,28 @@ export default function AdminDashboardPage({ onNavigate }) {
                     </span>
                   </div>
                   <div className="text-xs text-[#5D5B55] mt-1 font-mono">{req.email}{req.phone ? ` · ${req.phone}` : ''}</div>
+                  <div className="text-[11px] text-[#8A877F] mt-0.5">
+                    Registered: {req.created_at ? new Date(req.created_at).toLocaleString() : '—'}
+                  </div>
+                  {req.requested_role === 'Driver' && (req.driver_license_number || req.driver_vehicle) && (
+                    <div className="mt-2 p-2.5 rounded border border-[#E2DFD7] bg-white text-[11px] space-y-1">
+                      {req.driver_license_number && (
+                        <div>
+                          <b>Licence:</b> <span className="font-mono">{req.driver_license_number}</span>
+                          {req.driver_license_expiry ? ` (exp. ${req.driver_license_expiry})` : ''}
+                          {req.driver_experience_years != null ? ` · ${req.driver_experience_years} yrs exp.` : ''}
+                          {req.driver_emergency_contact ? ` · Emergency: ${req.driver_emergency_contact}` : ''}
+                        </div>
+                      )}
+                      {req.driver_vehicle && (
+                        <div>
+                          <b>Vehicle:</b> <span className="font-mono">{req.driver_vehicle.registration_number}</span> — {req.driver_vehicle.vehicle_type}, <b>{req.driver_vehicle.max_capacity_tons} MT</b>
+                          {req.driver_vehicle.manufacturer ? ` (${req.driver_vehicle.manufacturer} ${req.driver_vehicle.model || ''})` : ''}
+                          {' · '}<StatusBadge status={req.driver_vehicle.verification_status || 'Pending'} />
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {req.requested_role === 'Depot Manager' && (
                     <div className="mt-2 flex items-center gap-2">
                       <span className="text-[11px] text-[#6E6B63]">Assign depot:</span>
@@ -470,6 +609,197 @@ export default function AdminDashboardPage({ onNavigate }) {
         </div>
       )}
 
+      {/* Vehicle Verification Tab */}
+      {tab === 'vehicles' && (
+        <div className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2DFD7] bg-[#FAF9F6] text-[12px] text-[#5D5B55]">
+            Vehicle verification is tracked separately from account approval. Only <b>Verified</b> vehicles assigned to a depot participate in route optimization.
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className="table-head">Vehicle</th>
+                  <th className="table-head">Specs</th>
+                  <th className="table-head">Driver</th>
+                  <th className="table-head">Depot</th>
+                  <th className="table-head">Docs</th>
+                  <th className="table-head">Verification</th>
+                  <th className="table-head text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {vehicles.length === 0 ? (
+                  <tr><td colSpan={7} className="table-cell text-center text-[#8A877F] py-8">No vehicles registered yet.</td></tr>
+                ) : vehicles.map((v) => (
+                  <tr key={v.id} className="hover:bg-[#FAF9F6]">
+                    <td className="table-cell">
+                      <div className="font-mono font-semibold text-xs">{v.registration_number}</div>
+                      <div className="text-[11px] text-[#6E6B63]">{v.vehicle_type} · {v.ownership_type}</div>
+                    </td>
+                    <td className="table-cell text-[11px]">
+                      <div className="font-mono font-semibold">{v.max_capacity_tons} MT{v.num_axles ? ` · ${v.num_axles} axles` : ''}</div>
+                      <div className="text-[#6E6B63]">
+                        {v.manufacturer || '—'} {v.model || ''}{v.manufacturing_year ? ` (${v.manufacturing_year})` : ''}
+                      </div>
+                      {(v.length_m || v.width_m || v.height_m) && (
+                        <div className="text-[#8A877F] font-mono">
+                          {v.length_m || '–'}×{v.width_m || '–'}×{v.height_m || '–'} m
+                        </div>
+                      )}
+                    </td>
+                    <td className="table-cell text-xs">{v.driver_name || '—'}</td>
+                    <td className="table-cell">
+                      <select
+                        className="input-dark py-1 text-[11px] w-40"
+                        value={vehDepotChoice[v.id] ?? v.assigned_depot_id ?? ''}
+                        onChange={(e) => setVehDepotChoice((prev) => ({ ...prev, [v.id]: e.target.value }))}
+                      >
+                        <option value="">Unassigned</option>
+                        {depots.map((d) => <option key={d.depot_id} value={d.depot_id}>{d.code} — {d.name}</option>)}
+                      </select>
+                    </td>
+                    <td className="table-cell text-[11px]">
+                      <div>{v.document_count || 0} file(s)</div>
+                      {v.expired_doc_count > 0 && <span className="text-[#B91C1C] font-semibold">{v.expired_doc_count} expired</span>}
+                      {v.expiring_doc_count > 0 && <span className="text-[#B45309] ml-1">{v.expiring_doc_count} expiring</span>}
+                    </td>
+                    <td className="table-cell">
+                      <StatusBadge status={v.verification_status || 'Pending'} />
+                      {v.verification_notes && <div className="text-[10px] text-[#6E6B63] mt-0.5 max-w-[140px] truncate">{v.verification_notes}</div>}
+                    </td>
+                    <td className="table-cell text-right">
+                      <div className="inline-flex gap-1.5">
+                        <button
+                          disabled={busyKey === `veh-${v.id}`}
+                          onClick={() => handleVerifyVehicle(v, 'Verified')}
+                          className="btn-success py-1 px-2 text-[11px]"
+                        >
+                          Verify
+                        </button>
+                        <button
+                          disabled={busyKey === `veh-${v.id}`}
+                          onClick={() => handleVerifyVehicle(v, 'Rejected')}
+                          className="btn-danger py-1 px-2 text-[11px]"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Document Verification Tab */}
+      {tab === 'documents' && (
+        <div className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2DFD7] bg-[#FAF9F6] flex items-center justify-between gap-2">
+            <span className="text-[12px] text-[#5D5B55]">
+              Private vehicle documents served strictly through authenticated RBAC endpoints.
+            </span>
+            <button onClick={handleScanExpiry} disabled={busyKey === 'scan-expiry'} className="btn-secondary py-1 px-2.5 text-[11px]">
+              <RefreshCw className="w-3 h-3" /> Check expiry alerts
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className="table-head">Vehicle / Driver</th>
+                  <th className="table-head">Document</th>
+                  <th className="table-head">Expiry</th>
+                  <th className="table-head">Status</th>
+                  <th className="table-head text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {documents.length === 0 ? (
+                  <tr><td colSpan={5} className="table-cell text-center text-[#8A877F] py-8">No documents uploaded yet.</td></tr>
+                ) : documents.map((doc) => (
+                  <tr key={doc.id} className="hover:bg-[#FAF9F6]">
+                    <td className="table-cell text-xs">
+                      <div className="font-mono font-semibold">{doc.vehicle_registration}</div>
+                      <div className="text-[#6E6B63]">{doc.driver_name || '—'}</div>
+                    </td>
+                    <td className="table-cell text-xs">
+                      <div className="font-medium">{doc.document_type}</div>
+                      <div className="text-[10.5px] text-[#8A877F]">{doc.file_name} ({(doc.file_size_bytes / 1024).toFixed(1)} KB)</div>
+                    </td>
+                    <td className="table-cell text-xs">
+                      <div>{doc.expiry_date || '—'}</div>
+                      {doc.expiry_status === 'expired' && <StatusBadge status="expired" className="mt-0.5" />}
+                      {doc.expiry_status === 'expiring_soon' && <StatusBadge status="expiring_soon" className="mt-0.5" />}
+                    </td>
+                    <td className="table-cell"><StatusBadge status={doc.verification_status} /></td>
+                    <td className="table-cell text-right">
+                      <div className="inline-flex gap-1.5">
+                        <button
+                          onClick={() => api.openPrivateFile(`/api/documents/${doc.id}/file`, doc.file_name).catch((e) => toast.error('Preview failed', e.message))}
+                          className="btn-secondary py-1 px-2 text-[11px]"
+                        >
+                          <Eye className="w-3 h-3" /> View
+                        </button>
+                        <button disabled={busyKey === `doc-${doc.id}`} onClick={() => handleVerifyDocument(doc, 'Verified')} className="btn-success py-1 px-2 text-[11px]">
+                          Verify
+                        </button>
+                        <button disabled={busyKey === `doc-${doc.id}`} onClick={() => handleVerifyDocument(doc, 'Rejected')} className="btn-danger py-1 px-2 text-[11px]">
+                          Reject
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Approval History Audit Tab */}
+      {tab === 'history' && (
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className="table-head">When</th>
+                  <th className="table-head">Applicant</th>
+                  <th className="table-head">Action</th>
+                  <th className="table-head">Transition</th>
+                  <th className="table-head">Role</th>
+                  <th className="table-head">Actor</th>
+                  <th className="table-head">Reason / Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {approval_history.length === 0 ? (
+                  <tr><td colSpan={7} className="table-cell text-center text-[#8A877F] py-8">No approval history recorded yet.</td></tr>
+                ) : approval_history.map((h) => (
+                  <tr key={h.id} className="hover:bg-[#FAF9F6]">
+                    <td className="table-cell text-[11px] font-mono whitespace-nowrap">
+                      {h.created_at ? new Date(h.created_at).toLocaleString() : '—'}
+                    </td>
+                    <td className="table-cell text-xs">
+                      <div className="font-medium">{h.user_name || '—'}</div>
+                      <div className="font-mono text-[10.5px] text-[#6E6B63]">{h.user_email}</div>
+                    </td>
+                    <td className="table-cell"><StatusBadge status={h.new_status} /></td>
+                    <td className="table-cell text-[11px] font-mono">{h.previous_status || 'New'} → {h.new_status}</td>
+                    <td className="table-cell text-xs">{h.assigned_role || h.requested_role || '—'}</td>
+                    <td className="table-cell text-[11px] font-mono">{h.actor_email}</td>
+                    <td className="table-cell text-xs text-[#5D5B55] max-w-xs">{h.reason || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* All Users Tab */}
       {tab === 'users' && (
         <div className="card overflow-hidden">
@@ -499,19 +829,27 @@ export default function AdminDashboardPage({ onNavigate }) {
                         {u.managed_depot_name ? `Depot: ${u.managed_depot_name}` : u.driver_id ? 'Driver profile' : 'System'}
                       </td>
                       <td className="table-cell">
-                        <StatusBadge status={u.is_active ? 'Active' : 'Cancelled'} />
+                        <StatusBadge status={u.approval_status || (u.is_active ? 'Approved' : 'Suspended')} />
                       </td>
                       <td className="table-cell text-right">
                         <div className="inline-flex gap-1.5">
                           <button onClick={() => openEdit('user', u)} className="btn-secondary py-1 px-2 text-[11px]">
                             Edit
                           </button>
-                          {!isSelf && (
+                          {!isSelf && u.is_active && (
+                            <button
+                              onClick={() => handleSuspendUser(u)}
+                              className="btn-danger py-1 px-2 text-[11px]"
+                            >
+                              Suspend
+                            </button>
+                          )}
+                          {!isSelf && !u.is_active && (
                             <button
                               onClick={() => toggleAccess(u.id, u.is_active)}
-                              className={u.is_active ? 'btn-danger py-1 px-2 text-[11px]' : 'btn-success py-1 px-2 text-[11px]'}
+                              className="btn-success py-1 px-2 text-[11px]"
                             >
-                              {u.is_active ? 'Revoke' : 'Grant'}
+                              Activate
                             </button>
                           )}
                         </div>
@@ -648,6 +986,40 @@ export default function AdminDashboardPage({ onNavigate }) {
             <button type="button" onClick={() => setPwdOpen(false)} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={busyKey === 'self-pwd'} className="btn-primary">
               {busyKey === 'self-pwd' ? 'Updating…' : 'Update password'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {/* Reject / Suspend Reason Modal */}
+      <Modal
+        open={!!reasonModal}
+        onClose={() => setReasonModal(null)}
+        title={
+          reasonModal?.mode === 'reject'
+            ? `Reject registration — ${reasonModal?.user?.full_name}`
+            : `Suspend account — ${reasonModal?.user?.full_name}`
+        }
+      >
+        <form onSubmit={handleSubmitReason} className="space-y-3.5">
+          <div className="text-xs text-[#5D5B55]">
+            <b>{reasonModal?.user?.email}</b> will be immediately blocked from logging in or calling protected APIs.
+          </div>
+          <div>
+            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">
+              {reasonModal?.mode === 'reject' ? 'Rejection reason (optional)' : 'Suspension reason (optional)'}
+            </label>
+            <textarea
+              rows={3}
+              className="input-dark"
+              value={reasonText}
+              onChange={(e) => setReasonText(e.target.value)}
+              placeholder="Explain clearly so the applicant knows why…"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReasonModal(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={busyKey.startsWith('reason-')} className="btn-danger">
+              {reasonModal?.mode === 'reject' ? 'Confirm reject' : 'Confirm suspend'}
             </button>
           </div>
         </form>

@@ -5,17 +5,22 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence, Tuple
 
 VEHICLE_TYPES: List[str] = [
+    "Standard truck",
+    "Heavy-duty truck",
     "Low-bed trailer",
     "High-bed trailer",
+    "Flatbed trailer",
     "Flatbed truck",
     "Container truck",
+    "Multi-axle trailer",
     "General freight truck",
+    "Other",
 ]
 
 # Statuses in which a vehicle is eligible for new assignments / optimization
 ASSIGNABLE_VEHICLE_STATUSES = {"Available", "Idle", "Assigned"}
 EMERGENCY_CANDIDATE_STATUSES = {"Available", "Idle", "Assigned", "In Transit", "Delivering"}
-NON_OPERATIONAL_STATUSES = {"Breakdown", "Under Maintenance"}
+NON_OPERATIONAL_STATUSES = {"Breakdown", "Under Maintenance", "Pending Verification"}
 
 # Priority weights (higher priority receives tighter sequencing bonus)
 PRIORITY_WEIGHTS: Dict[str, float] = {
@@ -27,12 +32,12 @@ PRIORITY_WEIGHTS: Dict[str, float] = {
 
 # Default vehicle-type compatibility matrix by goods category
 DEFAULT_CARGO_COMPATIBILITY: Dict[str, List[str]] = {
-    "Steel Rods": ["Flatbed truck", "High-bed trailer", "Low-bed trailer"],
-    "Cement": ["High-bed trailer", "Flatbed truck", "General freight truck", "Container truck", "Low-bed trailer"],
-    "Industrial Machinery": ["Low-bed trailer", "High-bed trailer", "Flatbed truck"],
-    "Construction Materials": ["Flatbed truck", "High-bed trailer", "General freight truck", "Low-bed trailer"],
-    "Containers": ["Container truck", "High-bed trailer", "Flatbed truck"],
-    "General Freight": ["General freight truck", "Container truck", "Flatbed truck", "High-bed trailer"],
+    "Steel Rods": ["Flatbed truck", "Flatbed trailer", "High-bed trailer", "Low-bed trailer", "Heavy-duty truck", "Multi-axle trailer"],
+    "Cement": ["High-bed trailer", "Flatbed truck", "Flatbed trailer", "General freight truck", "Standard truck", "Heavy-duty truck", "Container truck", "Low-bed trailer"],
+    "Industrial Machinery": ["Low-bed trailer", "High-bed trailer", "Flatbed truck", "Flatbed trailer", "Heavy-duty truck", "Multi-axle trailer"],
+    "Construction Materials": ["Flatbed truck", "Flatbed trailer", "High-bed trailer", "General freight truck", "Standard truck", "Heavy-duty truck", "Low-bed trailer"],
+    "Containers": ["Container truck", "High-bed trailer", "Flatbed truck", "Flatbed trailer", "Multi-axle trailer"],
+    "General Freight": ["General freight truck", "Standard truck", "Container truck", "Flatbed truck", "Flatbed trailer", "High-bed trailer", "Heavy-duty truck", "Other"],
 }
 
 
