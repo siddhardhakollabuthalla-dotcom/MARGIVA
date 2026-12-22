@@ -14,10 +14,13 @@ settings = get_settings()
 
 IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
 
-# Normalize legacy postgres:// URLs (used by some hosts/Supabase snippets) for SQLAlchemy 2.x
+# Normalize legacy postgres:// URLs and explicitly select psycopg2 dialect
+# (SQLAlchemy 2.1+ defaults bare postgresql:// to psycopg v3)
 database_url = settings.DATABASE_URL
 if database_url.startswith("postgres://"):
-    database_url = database_url.replace("postgres://", "postgresql://", 1)
+    database_url = database_url.replace("postgres://", "postgresql+psycopg2://", 1)
+elif database_url.startswith("postgresql://"):
+    database_url = database_url.replace("postgresql://", "postgresql+psycopg2://", 1)
 
 # Vercel serverless filesystem is read-only except /tmp
 if IS_SERVERLESS and database_url.startswith("sqlite:///./"):
