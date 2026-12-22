@@ -5,11 +5,19 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # --- Auth ---
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+def _empty_to_none(v):
+    if v == "" or v is None:
+        return None
+    if isinstance(v, str) and not v.strip():
+        return None
+    return v
 
 
 class DriverVehicleRegistration(BaseModel):
@@ -20,10 +28,15 @@ class DriverVehicleRegistration(BaseModel):
     manufacturing_year: Optional[int] = Field(default=None, ge=1980, le=2035)
     max_capacity_tons: float = Field(gt=0, le=500)
     num_axles: Optional[int] = Field(default=None, ge=1, le=24)
-    length_m: Optional[float] = Field(default=None, gt=0, le=60)
-    width_m: Optional[float] = Field(default=None, gt=0, le=10)
-    height_m: Optional[float] = Field(default=None, gt=0, le=10)
+    length_m: Optional[float] = Field(default=None, gt=0, le=100)
+    width_m: Optional[float] = Field(default=None, gt=0, le=20)
+    height_m: Optional[float] = Field(default=None, gt=0, le=20)
     ownership_type: str = Field(default="Owned")
+
+    @field_validator("manufacturing_year", "num_axles", "length_m", "width_m", "height_m", "manufacturer", "model", mode="before")
+    @classmethod
+    def coerce_blanks(cls, v):
+        return _empty_to_none(v)
 
 
 class UserRegister(BaseModel):
@@ -43,6 +56,33 @@ class UserRegister(BaseModel):
     experience_years: Optional[int] = Field(default=None, ge=0, le=70)
     emergency_contact: Optional[str] = None
     vehicle: Optional[DriverVehicleRegistration] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def strip_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def strip_name(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator(
+        "phone",
+        "business_name",
+        "address",
+        "city",
+        "state",
+        "requested_depot_id",
+        "license_number",
+        "license_expiry_date",
+        "experience_years",
+        "emergency_contact",
+        mode="before",
+    )
+    @classmethod
+    def coerce_optional_blanks(cls, v):
+        return _empty_to_none(v)
 
 
 class UserLogin(BaseModel):

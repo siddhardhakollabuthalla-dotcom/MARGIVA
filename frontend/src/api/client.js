@@ -67,8 +67,19 @@ export async function apiRequest(path, options = {}) {
     let errMsg = `Request failed (${res.status})`;
     if (contentType.includes('application/json')) {
       const body = await res.json();
-      if (typeof body.detail === 'string') errMsg = body.detail;
-      else if (body.detail?.message) {
+      if (typeof body.detail === 'string') {
+        errMsg = body.detail;
+      } else if (Array.isArray(body.detail) && body.detail.length > 0) {
+        errMsg = body.detail
+          .map((item) => {
+            const field = Array.isArray(item.loc)
+              ? item.loc.filter((p) => p !== 'body').join('.').replaceAll('_', ' ')
+              : '';
+            const msg = item.msg || 'Invalid value';
+            return field ? `${field}: ${msg}` : msg;
+          })
+          .join(' • ');
+      } else if (body.detail?.message) {
         errMsg = body.detail.errors
           ? `${body.detail.message} ${body.detail.errors.join(' ')}`
           : body.detail.message;

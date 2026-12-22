@@ -79,34 +79,35 @@ export default function LoginPage({ onSwitchPortal }) {
         await login(email, password);
         toast.success('Signed in', 'Welcome to MARGVIA.');
       } else if (mode === 'register') {
+        const posNum = (v) => (v !== '' && Number(v) > 0 ? Number(v) : undefined);
         const vehiclePayload =
-          selectedRole === 'Driver' && vehForm.registration_number.trim() && vehForm.max_capacity_tons
+          selectedRole === 'Driver' && vehForm.registration_number.trim() && Number(vehForm.max_capacity_tons) > 0
             ? {
                 registration_number: vehForm.registration_number.trim().toUpperCase(),
                 vehicle_type: vehForm.vehicle_type,
                 manufacturer: vehForm.manufacturer.trim() || undefined,
                 model: vehForm.model.trim() || undefined,
-                manufacturing_year: vehForm.manufacturing_year ? Number(vehForm.manufacturing_year) : undefined,
+                manufacturing_year: posNum(vehForm.manufacturing_year),
                 max_capacity_tons: Number(vehForm.max_capacity_tons),
-                num_axles: vehForm.num_axles ? Number(vehForm.num_axles) : undefined,
-                length_m: vehForm.length_m ? Number(vehForm.length_m) : undefined,
-                width_m: vehForm.width_m ? Number(vehForm.width_m) : undefined,
-                height_m: vehForm.height_m ? Number(vehForm.height_m) : undefined,
+                num_axles: posNum(vehForm.num_axles),
+                length_m: posNum(vehForm.length_m),
+                width_m: posNum(vehForm.width_m),
+                height_m: posNum(vehForm.height_m),
                 ownership_type: vehForm.ownership_type,
               }
             : undefined;
         const res = await register({
-          email,
+          email: email.trim(),
           password,
-          full_name: fullName,
-          phone,
+          full_name: fullName.trim(),
+          phone: phone.trim() || undefined,
           role: selectedRole,
-          business_name: selectedRole === 'Customer' ? businessName : undefined,
-          address: selectedRole === 'Customer' ? address : undefined,
-          requested_depot_id: selectedRole === 'Depot Manager' ? depotId : undefined,
-          license_number: selectedRole === 'Driver' ? licenseNumber.trim() : undefined,
+          business_name: selectedRole === 'Customer' ? businessName.trim() || undefined : undefined,
+          address: selectedRole === 'Customer' ? address.trim() || undefined : undefined,
+          requested_depot_id: selectedRole === 'Depot Manager' && depotId ? depotId : undefined,
+          license_number: selectedRole === 'Driver' ? licenseNumber.trim() || undefined : undefined,
           license_expiry_date: selectedRole === 'Driver' ? licenseExpiry || undefined : undefined,
-          experience_years: selectedRole === 'Driver' ? experienceYears : undefined,
+          experience_years: selectedRole === 'Driver' && experienceYears !== '' ? Number(experienceYears) : undefined,
           emergency_contact: selectedRole === 'Driver' ? emergencyContact.trim() || undefined : undefined,
           vehicle: vehiclePayload,
         });
@@ -367,15 +368,15 @@ export default function LoginPage({ onSwitchPortal }) {
                             <div className="grid grid-cols-3 gap-2">
                               <div>
                                 <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Length (m)</label>
-                                <input type="number" step="0.1" min="1" value={vehForm.length_m} onChange={(e) => setVehForm({ ...vehForm, length_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                                <input type="number" step="0.1" min="0.5" max="100" placeholder="12.2" value={vehForm.length_m} onChange={(e) => setVehForm({ ...vehForm, length_m: e.target.value })} className="input-dark py-1.5 text-xs" />
                               </div>
                               <div>
                                 <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Width (m)</label>
-                                <input type="number" step="0.1" min="1" value={vehForm.width_m} onChange={(e) => setVehForm({ ...vehForm, width_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                                <input type="number" step="0.1" min="0.5" max="20" placeholder="2.5" value={vehForm.width_m} onChange={(e) => setVehForm({ ...vehForm, width_m: e.target.value })} className="input-dark py-1.5 text-xs" />
                               </div>
                               <div>
                                 <label className="text-[10.5px] text-[#5D5B55] block mb-0.5">Height (m)</label>
-                                <input type="number" step="0.1" min="1" value={vehForm.height_m} onChange={(e) => setVehForm({ ...vehForm, height_m: e.target.value })} className="input-dark py-1.5 text-xs" />
+                                <input type="number" step="0.1" min="0.5" max="20" placeholder="3.2" value={vehForm.height_m} onChange={(e) => setVehForm({ ...vehForm, height_m: e.target.value })} className="input-dark py-1.5 text-xs" />
                               </div>
                             </div>
                             <p className="text-[10px] text-[#6E6B63]">
