@@ -104,6 +104,16 @@ for router_mod in (
     app.include_router(router_mod.router)
 
 
+@app.get("/", tags=["Health"])
+def root():
+    return {
+        "service": "MARGVIA API",
+        "status": "ok" if not _startup_error else "degraded",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
 @app.get("/api/health", tags=["Health"])
 def health_check():
     return {
