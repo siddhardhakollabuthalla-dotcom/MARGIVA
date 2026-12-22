@@ -130,6 +130,16 @@ async def run_optimization(
         }
         for d in depots
     ]
+    from datetime import date as _opt_today
+    _mandatory_doc_types = {"RC", "Insurance", "FC", "Permit", "PUC"}
+
+    def _has_expired_mandatory(veh: Vehicle) -> bool:
+        today = _opt_today.today()
+        return any(
+            doc.document_type in _mandatory_doc_types and doc.expiry_date and doc.expiry_date < today
+            for doc in (veh.documents or [])
+        )
+
     vehicles_data = [
         {
             "id": v.id,
@@ -150,6 +160,7 @@ async def run_optimization(
         if v.assigned_depot_id in approved_depot_ids
         and v.status != "Pending Verification"
         and (v.verification_status or "Verified") == "Verified"
+        and not _has_expired_mandatory(v)
     ]
     orders_data = [
         {

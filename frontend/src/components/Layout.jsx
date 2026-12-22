@@ -51,6 +51,7 @@ export const NAV_GROUPS = [
       { key: 'tracking', label: 'Live map', icon: MapPin, roles: ALL_ROLES },
       { key: 'optimization', label: 'Route planner', icon: Route, roles: MANAGE_ROLES },
       { key: 'emergency', label: 'Breakdowns', icon: AlertOctagon, badge: true, roles: MANAGE_ROLES },
+      { key: 'dispatch', label: 'Dispatch board', icon: ClipboardCheck, roles: MANAGE_ROLES },
       { key: 'deliveries', label: 'Deliveries', icon: ClipboardCheck, roles: ALL_ROLES },
     ],
   },

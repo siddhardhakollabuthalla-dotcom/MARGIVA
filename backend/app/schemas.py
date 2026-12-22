@@ -34,6 +34,8 @@ class UserRegister(BaseModel):
     phone: Optional[str] = None
     business_name: Optional[str] = None
     address: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
     requested_depot_id: Optional[int] = None
     # Driver registration details
     license_number: Optional[str] = None
@@ -44,7 +46,8 @@ class UserRegister(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    email: Optional[str] = None
+    identifier: Optional[str] = None  # Accepts email OR registered phone number
     password: str
 
 
@@ -89,6 +92,8 @@ class SupabaseSyncRequest(BaseModel):
     phone: Optional[str] = None
     business_name: Optional[str] = None
     address: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
     requested_depot_id: Optional[int] = None
     license_number: Optional[str] = None
     license_expiry_date: Optional[date] = None
@@ -428,3 +433,62 @@ class SimulationConfigUpdate(BaseModel):
     enabled: Optional[bool] = None
     speed_multiplier: Optional[float] = Field(default=None, ge=0.5, le=40.0)
     tick_seconds: Optional[float] = Field(default=None, ge=0.5, le=15.0)
+
+
+# --- Bookings, Invoices, Payments, Support, Maintenance ---
+class BookingCreate(BaseModel):
+    pickup_address: str = Field(min_length=3)
+    pickup_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    pickup_lng: Optional[float] = Field(default=None, ge=-180, le=180)
+    delivery_address: str = Field(min_length=3)
+    delivery_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    delivery_lng: Optional[float] = Field(default=None, ge=-180, le=180)
+    cargo_description: str = Field(min_length=2)
+    cargo_weight_tons: float = Field(gt=0, le=500)
+    cargo_length_m: Optional[float] = Field(default=None, gt=0)
+    cargo_width_m: Optional[float] = Field(default=None, gt=0)
+    cargo_height_m: Optional[float] = Field(default=None, gt=0)
+    required_vehicle_type: Optional[str] = None
+    preferred_pickup_date: Optional[date] = None
+    additional_requirements: Optional[str] = None
+
+
+class BookingAssign(BaseModel):
+    depot_id: int
+    vehicle_id: int
+    driver_id: Optional[int] = None
+    notes: Optional[str] = None
+
+
+class BookingStatusUpdate(BaseModel):
+    status: str
+    notes: Optional[str] = None
+
+
+class PaymentRecord(BaseModel):
+    amount: float = Field(gt=0)
+    method: str = "Bank Transfer"
+    reference: Optional[str] = None
+
+
+class SupportTicketCreate(BaseModel):
+    booking_id: Optional[int] = None
+    category: str = "General Inquiry"
+    subject: str = Field(min_length=3, max_length=200)
+    message: str = Field(min_length=5)
+
+
+class SupportTicketUpdate(BaseModel):
+    status: str = Field(pattern="^(Open|In Review|Resolved)$")
+    response_notes: Optional[str] = None
+
+
+class MaintenanceCreate(BaseModel):
+    vehicle_id: int
+    service_type: str = Field(min_length=2, max_length=100)
+    service_date: date
+    next_service_date: Optional[date] = None
+    expense: float = Field(default=0.0, ge=0)
+    downtime_hours: float = Field(default=0.0, ge=0)
+    notes: Optional[str] = None
+    mark_under_maintenance: bool = False

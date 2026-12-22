@@ -640,3 +640,132 @@ class VehicleDepotTransfer(Base):
     from_depot = relationship("Depot", foreign_keys=[from_depot_id])
     to_depot = relationship("Depot", foreign_keys=[to_depot_id])
     actor = relationship("User", foreign_keys=[transferred_by_user_id])
+
+
+# 27. bookings (Customer truck bookings & Dispatch Board)
+class Booking(Base):
+    __tablename__ = "bookings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    booking_code = Column(String(40), unique=True, nullable=False)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    pickup_address = Column(Text, nullable=False)
+    pickup_lat = Column(Float, nullable=True)
+    pickup_lng = Column(Float, nullable=True)
+    delivery_address = Column(Text, nullable=False)
+    delivery_lat = Column(Float, nullable=True)
+    delivery_lng = Column(Float, nullable=True)
+    cargo_description = Column(Text, nullable=False)
+    cargo_weight_tons = Column(Float, nullable=False)
+    cargo_length_m = Column(Float, nullable=True)
+    cargo_width_m = Column(Float, nullable=True)
+    cargo_height_m = Column(Float, nullable=True)
+    required_vehicle_type = Column(String(60), nullable=True)
+    preferred_pickup_date = Column(Date, nullable=True)
+    additional_requirements = Column(Text, nullable=True)
+    estimated_distance_km = Column(Float, default=0.0, nullable=False)
+    estimated_cost = Column(Float, default=0.0, nullable=False)
+    additional_charges = Column(Float, default=0.0, nullable=False)
+    estimated_hours = Column(Float, default=0.0, nullable=False)
+    status = Column(String(40), default="Pending", nullable=False, index=True)
+    assigned_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    assigned_vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
+    assigned_driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text, nullable=True)
+    attachment_name = Column(String(255), nullable=True)
+    attachment_type = Column(String(100), nullable=True)
+    attachment_bytes = Column(LargeBinary, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    customer = relationship("Customer")
+    depot = relationship("Depot")
+    vehicle = relationship("Vehicle")
+    driver = relationship("Driver")
+
+
+# 28. invoices
+class Invoice(Base):
+    __tablename__ = "invoices"
+
+    id = Column(Integer, primary_key=True, index=True)
+    invoice_code = Column(String(40), unique=True, nullable=False)
+    booking_id = Column(Integer, ForeignKey("bookings.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
+    subtotal = Column(Float, default=0.0, nullable=False)
+    tax_amount = Column(Float, default=0.0, nullable=False)
+    total_amount = Column(Float, default=0.0, nullable=False)
+    status = Column(String(30), default="Pending", nullable=False)
+    issued_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+
+    booking = relationship("Booking")
+    payments = relationship("Payment", back_populates="invoice", cascade="all, delete-orphan")
+
+
+# 29. payments
+class Payment(Base):
+    __tablename__ = "payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    invoice_id = Column(Integer, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
+    amount = Column(Float, nullable=False)
+    method = Column(String(40), default="Bank Transfer", nullable=False)
+    reference = Column(String(120), nullable=True)
+    status = Column(String(30), default="Recorded", nullable=False)
+    recorded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    invoice = relationship("Invoice", back_populates="payments")
+
+
+# 30. support_tickets
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ticket_code = Column(String(40), unique=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
+    booking_id = Column(Integer, ForeignKey("bookings.id", ondelete="SET NULL"), nullable=True)
+    category = Column(String(60), default="General Inquiry", nullable=False)
+    subject = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    status = Column(String(30), default="Open", nullable=False)
+    response_notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+# 31. maintenance_records
+class MaintenanceRecord(Base):
+    __tablename__ = "maintenance_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False, index=True)
+    service_type = Column(String(100), nullable=False)
+    service_date = Column(Date, nullable=False)
+    next_service_date = Column(Date, nullable=True)
+    expense = Column(Float, default=0.0, nullable=False)
+    downtime_hours = Column(Float, default=0.0, nullable=False)
+    notes = Column(Text, nullable=True)
+    recorded_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    vehicle = relationship("Vehicle")
+
+
+# 32. audit_logs
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    user_email = Column(String(255), nullable=True)
+    user_role = Column(String(50), nullable=True)
+    action = Column(String(80), nullable=False)
+    entity_type = Column(String(60), nullable=True)
+    entity_id = Column(Integer, nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

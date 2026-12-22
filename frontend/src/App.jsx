@@ -8,18 +8,21 @@ import { useToast } from './context/ToastContext';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import CargoPage from './pages/CargoPage';
+import CustomerLoginPage from './pages/CustomerLoginPage';
 import CustomerPortalPage from './pages/CustomerPortalPage';
 import CustomersPage from './pages/CustomersPage';
 import DashboardPage from './pages/DashboardPage';
 import DeliveriesPage from './pages/DeliveriesPage';
 import DepotNetworkPage from './pages/DepotNetworkPage';
 import DepotsPage from './pages/DepotsPage';
+import DispatchBoardPage from './pages/DispatchBoardPage';
 import DriverPortalPage from './pages/DriverPortalPage';
 import DriversPage from './pages/DriversPage';
 import EmergencyRecoveryPage from './pages/EmergencyRecoveryPage';
 import LiveTrackingPage from './pages/LiveTrackingPage';
 import LoginPage from './pages/LoginPage';
 import ManagerDashboardPage from './pages/ManagerDashboardPage';
+import ManagerLoginPage from './pages/ManagerLoginPage';
 import RouteOptimizationPage from './pages/RouteOptimizationPage';
 import SettingsPage from './pages/SettingsPage';
 import VehiclesPage from './pages/VehiclesPage';
@@ -45,6 +48,7 @@ const ROUTE_ROLES = {
   tracking: ALL_ROLES,
   emergency: MANAGE_ROLES,
   deliveries: ALL_ROLES,
+  dispatch: MANAGE_ROLES,
   analytics: MANAGE_ROLES,
   'driver-portal': ALL_ROLES,
   settings: MANAGE_ROLES,
@@ -58,6 +62,20 @@ export default function App() {
   const [openEmergencies, setOpenEmergencies] = useState(0);
   const [liveUpdates, setLiveUpdates] = useState(null);
   const [simBusy, setSimBusy] = useState(false);
+  const [portalMode, setPortalMode] = useState(() => {
+    const p = window.location.pathname.toLowerCase();
+    if (p.includes('/manager')) return 'manager';
+    if (p.includes('/staff') || p.includes('/driver') || p.includes('/admin')) return 'staff';
+    return 'customer';
+  });
+
+  const switchPortal = (mode) => {
+    setPortalMode(mode);
+    const nextPath = mode === 'manager' ? '/manager/login' : mode === 'staff' ? '/staff/login' : '/customer/login';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+  };
 
   const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -131,7 +149,13 @@ export default function App() {
   }
 
   if (!user || passwordRecovery) {
-    return <LoginPage />;
+    if (passwordRecovery || portalMode === 'staff') {
+      return <LoginPage onSwitchPortal={switchPortal} />;
+    }
+    if (portalMode === 'manager') {
+      return <ManagerLoginPage onSwitchPortal={switchPortal} />;
+    }
+    return <CustomerLoginPage onSwitchPortal={switchPortal} />;
   }
 
   const renderPage = () => {
@@ -164,6 +188,8 @@ export default function App() {
         return <EmergencyRecoveryPage refreshKey={refreshKey} onRefreshAll={bumpRefresh} />;
       case 'deliveries':
         return <DeliveriesPage refreshKey={refreshKey} />;
+      case 'dispatch':
+        return <DispatchBoardPage />;
       case 'analytics':
         return <AnalyticsPage />;
       case 'driver-portal':

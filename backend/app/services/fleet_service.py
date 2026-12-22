@@ -305,6 +305,21 @@ def assign_cargo_to_vehicle_tx(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vehicle {vehicle.registration_number} failed verification and cannot be assigned cargo.",
             )
+        from datetime import date as _today_date
+        mandatory_types = {"RC", "Insurance", "FC", "Permit", "PUC"}
+        expired_mandatory = [
+            d.document_type
+            for d in (vehicle.documents or [])
+            if d.document_type in mandatory_types and d.expiry_date and d.expiry_date < _today_date.today()
+        ]
+        if expired_mandatory:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Vehicle {vehicle.registration_number} cannot be dispatched with expired "
+                    f"mandatory document(s): {', '.join(sorted(set(expired_mandatory)))}."
+                ),
+            )
         compat = goods.compatible_vehicle_types or DEFAULT_CARGO_COMPATIBILITY.get(goods.category)
         if not is_vehicle_compatible_with_goods(vehicle.vehicle_type, goods.category, compat):
             raise HTTPException(

@@ -162,12 +162,14 @@ export function AuthProvider({ children }) {
     };
   }, [syncProfileFromBackend]);
 
-  const login = async (email, password) => {
-    const normalized = email.trim().toLowerCase();
+  const login = async (identifier, password) => {
+    const raw = (identifier || '').trim();
+    const isEmail = raw.includes('@');
+    const normalized = isEmail ? raw.toLowerCase() : raw;
 
-    // Try Supabase Auth first when configured; fall back to backend DB auth so
-    // accounts whose passwords are managed by the Admin Console always work.
-    if (isSupabaseConfigured && supabase) {
+    // Try Supabase Auth first for email logins; fall back to backend DB auth for phone logins
+    // or accounts whose passwords are managed by the Admin Console.
+    if (isEmail && isSupabaseConfigured && supabase) {
       manualAuthSyncRef.current = true;
       try {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -197,8 +199,12 @@ export function AuthProvider({ children }) {
       }
     }
 
-    // Fallback: FastAPI local demo account login
-    const localData = await api.post('/api/auth/login', { email: normalized, password });
+    // Backend DB auth (supports email OR registered phone number)
+    const localData = await api.post('/api/auth/login', {
+      email: isEmail ? normalized : undefined,
+      identifier: normalized,
+      password,
+    });
     sessionTokenRef.current = null;
     setSession(null);
     setAuth(localData.access_token, localData.user);
@@ -215,6 +221,8 @@ export function AuthProvider({ children }) {
     role = 'Customer',
     business_name,
     address,
+    city,
+    state,
     requested_depot_id,
     license_number,
     license_expiry_date,
@@ -314,6 +322,8 @@ export function AuthProvider({ children }) {
       role,
       business_name,
       address,
+      city,
+      state,
       requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
       ...driverExtra,
     });

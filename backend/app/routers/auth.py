@@ -22,7 +22,7 @@ from ..auth import (
 )
 from ..config import get_settings
 from ..database import get_db
-from ..models import ApprovalHistory, Customer, Depot, Driver, Notification, Role, User, Vehicle, utcnow
+from ..models import ApprovalHistory, AuditLog, Customer, Depot, Driver, Notification, Role, User, Vehicle, utcnow
 from ..schemas import (
     ChangePasswordRequest,
     RegisterResponse,
@@ -219,7 +219,8 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
     db.flush()
 
     if not needs_approval:
-        _ensure_customer_profile(db, user, payload.business_name, payload.address)
+        full_addr = ", ".join(p for p in (payload.address, payload.city, payload.state) if p) or None
+        _ensure_customer_profile(db, user, payload.business_name, full_addr)
         db.add(
             ApprovalHistory(
                 user_id=user.id,
@@ -229,6 +230,17 @@ def register(payload: UserRegister, db: Session = Depends(get_db)):
                 requested_role="Customer",
                 assigned_role="Customer",
                 reason="Customer self-registration (no approval required).",
+            )
+        )
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                user_email=user.email,
+                user_role="Customer",
+                action="REGISTER",
+                entity_type="user",
+                entity_id=user.id,
+                details="Customer registered account.",
             )
         )
         db.commit()
@@ -439,11 +451,22 @@ def register_supabase_role_request(
 
 @router.post("/login", response_model=TokenOut)
 def login(payload: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
+    ident = (payload.identifier or payload.email or "").strip()
+    if not ident:
+        raise HTTPException(status_code=400, detail="Please enter your email address or registered phone number.")
+
+    user = db.query(User).filter(User.email == ident.lower()).first()
+    if not user:
+        norm_phone = ident.replace(" ", "").replace("-", "")
+        candidates = db.query(User).filter(User.phone.isnot(None)).all()
+        user = next(
+            (u for u in candidates if (u.phone or "").replace(" ", "").replace("-", "") == norm_phone),
+            None,
+        )
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="No account found with this email address. Please register first.",
+            detail="No account found with this email or phone number. Please check your details or register.",
         )
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(
@@ -472,8 +495,19 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
     role_name = user.role.name if user.role else "Customer"
     if role_name == "Customer" and not user.customer_id:
         _ensure_customer_profile(db, user)
-        db.commit()
-        db.refresh(user)
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            user_email=user.email,
+            user_role=role_name,
+            action="LOGIN",
+            entity_type="user",
+            entity_id=user.id,
+            details="User signed in.",
+        )
+    )
+    db.commit()
+    db.refresh(user)
     token = create_access_token(user.id, user.email, role_name)
     return TokenOut(access_token=token, user=_user_out(user))
 

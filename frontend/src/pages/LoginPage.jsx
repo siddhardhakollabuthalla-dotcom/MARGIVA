@@ -22,7 +22,7 @@ const SIGNUP_ROLES = [
   { value: 'Logistics Manager', label: 'Logistics Manager', requiresApproval: true, hint: 'Requires Administrator approval for fleet access.' },
 ];
 
-export default function LoginPage() {
+export default function LoginPage({ onSwitchPortal }) {
   const { login, register, resetPassword, updatePassword, passwordRecovery, supabaseEnabled } = useAuth();
   const toast = useToast();
   const [mode, setMode] = useState('login');
@@ -423,11 +423,19 @@ export default function LoginPage() {
               </form>
 
               {!passwordRecovery && (
-                <div className="mt-4 text-[12px] text-[#6E6B63]">
-                  {mode === 'login' ? (
-                    <>Need an account? <button type="button" onClick={() => setMode('register')} className="text-[#141413] font-semibold hover:underline">Register</button></>
-                  ) : (
-                    <>Already registered? <button type="button" onClick={() => setMode('login')} className="text-[#141413] font-semibold hover:underline">Sign in</button></>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6E6B63]">
+                  <div>
+                    {mode === 'login' ? (
+                      <>Need an account? <button type="button" onClick={() => setMode('register')} className="text-[#141413] font-semibold hover:underline">Register</button></>
+                    ) : (
+                      <>Already registered? <button type="button" onClick={() => setMode('login')} className="text-[#141413] font-semibold hover:underline">Sign in</button></>
+                    )}
+                  </div>
+                  {onSwitchPortal && (
+                    <div className="flex items-center gap-3 text-[11.5px]">
+                      <button type="button" onClick={() => onSwitchPortal('customer')} className="hover:text-[#141413] underline">Customer Portal</button>
+                      <button type="button" onClick={() => onSwitchPortal('manager')} className="hover:text-[#141413] underline">Manager Portal</button>
+                    </div>
                   )}
                 </div>
               )}
