@@ -13,8 +13,12 @@ router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
 
 @router.get("")
-def list_notifications(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    rows = db.query(Notification).order_by(Notification.created_at.desc()).limit(30).all()
+def list_notifications(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_name = current_user.role.name if current_user.role else "Customer"
+    q = db.query(Notification)
+    if role_name != "Administrator":
+        q = q.filter((Notification.target_role.is_(None)) | (Notification.target_role == role_name))
+    rows = q.order_by(Notification.created_at.desc()).limit(30).all()
     return [
         {
             "id": n.id,

@@ -37,6 +37,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   const sessionTokenRef = useRef(null);
+  const manualAuthSyncRef = useRef(false);
 
   useEffect(() => {
     setTokenGetter(() => sessionTokenRef.current || null);
@@ -137,10 +138,12 @@ export function AuthProvider({ children }) {
         if (nextSession?.access_token) {
           sessionTokenRef.current = nextSession.access_token;
           setSession(nextSession);
-          // Defer async backend sync outside the synchronous auth callback
-          setTimeout(() => {
-            syncProfileFromBackend(nextSession.access_token, 'supabase', nextSession.user?.email).catch(() => {});
-          }, 0);
+          // Skip redundant sync while login() / register() is already syncing
+          if (!manualAuthSyncRef.current) {
+            setTimeout(() => {
+              syncProfileFromBackend(nextSession.access_token, 'supabase', nextSession.user?.email).catch(() => {});
+            }, 0);
+          }
         }
       });
       subscription = data.subscription;
@@ -159,15 +162,23 @@ export function AuthProvider({ children }) {
     // Try Supabase Auth first when configured; fall back to backend DB auth so
     // accounts whose passwords are managed by the Admin Console always work.
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: normalized,
-        password,
-      });
-      if (!error && data?.session?.access_token) {
-        sessionTokenRef.current = data.session.access_token;
-        setSession(data.session);
-        const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
-        return profile;
+      manualAuthSyncRef.current = true;
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: normalized,
+          password,
+        });
+        if (!error && data?.session?.access_token) {
+          sessionTokenRef.current = data.session.access_token;
+          setSession(data.session);
+          const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
+          return profile;
+        }
+        if (error?.message && /confirm/i.test(error.message)) {
+          throw new Error('Please confirm your email address from your inbox before signing in.');
+        }
+      } finally {
+        manualAuthSyncRef.current = false;
       }
     }
 

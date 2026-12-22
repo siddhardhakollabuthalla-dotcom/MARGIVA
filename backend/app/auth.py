@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
@@ -12,11 +13,12 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .database import get_db
-from .models import Role, User
+from .models import Customer, Role, User
 
 settings = get_settings()
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -287,12 +289,47 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
 
+def _ensure_customer_row(db: Session, user: User) -> None:
+    if user.customer_id:
+        return
+    existing = db.query(Customer).filter(Customer.contact_email == user.email).first()
+    if existing:
+        user.customer_id = existing.id
+        db.commit()
+        db.refresh(user)
+        return
+    cust = Customer(
+        code=f"USR-{uuid.uuid4().hex[:6].upper()}",
+        name=user.full_name,
+        business_name=f"{user.full_name} (Customer)"[:200],
+        contact_phone=user.phone,
+        contact_email=user.email,
+        address="Pending delivery address",
+        latitude=16.5062,
+        longitude=80.6480,
+        priority="Medium",
+        status="Active",
+    )
+    db.add(cust)
+    db.flush()
+    user.customer_id = cust.id
+    try:
+        db.commit()
+        db.refresh(user)
+    except IntegrityError:
+        db.rollback()
+        refreshed = db.query(User).filter(User.id == user.id).first()
+        if refreshed:
+            user.customer_id = refreshed.customer_id
+
+
 def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
     """
     Map a verified Supabase Auth user to an authoritative public.users row.
     Security: ignores user_metadata for role selection; only trusts DB role or
     server-controlled app_metadata.role (defaulting new accounts to 'Customer').
     Blocks any user whose approval_status is 'Pending' or 'Rejected'.
+    Handles concurrent first-login requests safely (IntegrityError rollback & re-fetch).
     """
     email = (payload.get("email") or "").strip().lower()
     if not email:
@@ -301,21 +338,26 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
             detail="Supabase token missing email claim.",
         )
 
-    user = db.query(User).filter(User.email == email).first()
-    if user:
-        if user.approval_status == "Pending":
+    def _check_access(u: User) -> User:
+        if u.approval_status == "Pending":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Your request for '{user.requested_role or 'elevated'}' access is pending Administrator approval.",
+                detail=f"Your request for '{u.requested_role or 'elevated'}' access is pending Administrator approval.",
             )
-        if user.approval_status == "Rejected":
+        if u.approval_status == "Rejected":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your access request was declined by the Administrator.",
             )
-        if not user.is_active:
+        if not u.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
-        return user
+        if u.role and u.role.name == "Customer" and not u.customer_id:
+            _ensure_customer_row(db, u)
+        return u
+
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        return _check_access(user)
 
     # Provision least-privileged 'Customer' role unless server-side app_metadata explicitly assigns one
     app_meta = payload.get("app_metadata") or {}
@@ -346,9 +388,15 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
         requested_role=role.name,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+    try:
+        db.commit()
+        db.refresh(user)
+    except IntegrityError:
+        db.rollback()
+        user = db.query(User).filter(User.email == email).first()
+        if not user:
+            raise HTTPException(status_code=500, detail="Could not provision user account.")
+    return _check_access(user)
 
 
 def get_current_user(
