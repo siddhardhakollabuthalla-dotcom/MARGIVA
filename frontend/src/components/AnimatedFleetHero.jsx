@@ -321,7 +321,7 @@ function CorridorMapCanvas({ showRecovery = false, paused = false }) {
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 w-full h-full" />
       <div className="pointer-events-none absolute inset-x-0 h-20 hero-scanline" />
 
-      <div className="absolute bottom-2.5 left-3 px-2 py-1 rounded bg-white/90 border border-[#D4D0C5] text-[9.5px] font-mono text-[#4F4D47] flex items-center gap-2.5 backdrop-blur-sm">
+      <div className="absolute bottom-2.5 right-3 px-2 py-1 rounded bg-white/92 border border-[#D4D0C5] text-[9.5px] font-mono text-[#4F4D47] flex items-center gap-2.5 backdrop-blur-sm">
         <span className="inline-flex items-center gap-1">
           <span className="w-2 h-2 rounded-[2px] bg-[#141413]" /> Hub
         </span>
