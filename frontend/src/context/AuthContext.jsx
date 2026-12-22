@@ -171,8 +171,17 @@ export function AuthProvider({ children }) {
         if (!error && data?.session?.access_token) {
           sessionTokenRef.current = data.session.access_token;
           setSession(data.session);
-          const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
-          return profile;
+          try {
+            const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
+            return profile;
+          } catch (syncErr) {
+            await supabase.auth.signOut();
+            sessionTokenRef.current = null;
+            setSession(null);
+            setUser(null);
+            setAuthProvider(null);
+            throw syncErr;
+          }
         }
         if (error?.message && /confirm/i.test(error.message)) {
           throw new Error('Please confirm your email address from your inbox before signing in.');
@@ -206,13 +215,18 @@ export function AuthProvider({ children }) {
     const needsApproval = role !== 'Customer';
 
     if (isSupabaseConfigured && supabase) {
-      // Security: never pass privileged roles via user_metadata.
-      // Send role-request intent to FastAPI /api/auth/supabase-request after signup.
+      // Security: user_metadata.requested_role is treated strictly as untrusted INTENT on the server.
+      // Any role other than 'Customer' ALWAYS starts locked as 'Pending' until Admin approves.
       const { data, error } = await supabase.auth.signUp({
         email: normalized,
         password,
         options: {
-          data: { full_name, phone: phone || '' },
+          data: {
+            full_name,
+            phone: phone || '',
+            requested_role: role,
+            requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+          },
         },
       });
       if (error) throw new Error(error.message);
@@ -335,6 +349,7 @@ export function AuthProvider({ children }) {
 
   const canManage = user && ['Administrator', 'Logistics Manager', 'Depot Manager'].includes(user.role);
   const isAdmin = user?.role === 'Administrator';
+  const isManager = user && ['Logistics Manager', 'Depot Manager'].includes(user.role);
   const isDriver = user?.role === 'Driver';
   const isCustomer = user?.role === 'Customer';
 
@@ -355,6 +370,7 @@ export function AuthProvider({ children }) {
         logout,
         canManage,
         isAdmin,
+        isManager,
         isDriver,
         isCustomer,
       }}

@@ -18,17 +18,20 @@ import DriversPage from './pages/DriversPage';
 import EmergencyRecoveryPage from './pages/EmergencyRecoveryPage';
 import LiveTrackingPage from './pages/LiveTrackingPage';
 import LoginPage from './pages/LoginPage';
+import ManagerDashboardPage from './pages/ManagerDashboardPage';
 import RouteOptimizationPage from './pages/RouteOptimizationPage';
 import SettingsPage from './pages/SettingsPage';
 import VehiclesPage from './pages/VehiclesPage';
 
 const MANAGE_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager'];
+const MANAGER_ONLY = ['Logistics Manager', 'Depot Manager', 'Administrator'];
 const ALL_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager', 'Driver'];
 const ADMIN_ONLY = ['Administrator'];
 const CUSTOMER_ONLY = ['Customer'];
 
 const ROUTE_ROLES = {
   admin: ADMIN_ONLY,
+  'manager-portal': MANAGER_ONLY,
   'customer-portal': CUSTOMER_ONLY,
   dashboard: MANAGE_ROLES,
   depots: MANAGE_ROLES,
@@ -46,7 +49,7 @@ const ROUTE_ROLES = {
 };
 
 export default function App() {
-  const { user, loading, isAdmin, isDriver, isCustomer, passwordRecovery } = useAuth();
+  const { user, loading, isAdmin, isManager, isDriver, isCustomer, passwordRecovery } = useAuth();
   const toast = useToast();
   const [activePage, setActivePage] = useState('dashboard');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -63,10 +66,12 @@ export default function App() {
       setActivePage('customer-portal');
     } else if (user && isDriver) {
       setActivePage('driver-portal');
+    } else if (user && isManager) {
+      setActivePage('manager-portal');
     } else if (user) {
       setActivePage('dashboard');
     }
-  }, [user?.id, isAdmin, isDriver, isCustomer]);
+  }, [user?.id, isAdmin, isManager, isDriver, isCustomer]);
 
   useEffect(() => {
     if (!user || isDriver || isCustomer) return;
@@ -133,6 +138,8 @@ export default function App() {
         return <AdminDashboardPage onNavigate={setActivePage} />;
       case 'customer-portal':
         return <CustomerPortalPage />;
+      case 'manager-portal':
+        return <ManagerDashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
       case 'dashboard':
         return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
       case 'depots':
@@ -175,7 +182,7 @@ export default function App() {
       >
         <ProtectedRoute
           allowedRoles={ROUTE_ROLES[activePage] || MANAGE_ROLES}
-          onFallback={() => setActivePage(isAdmin ? 'admin' : isCustomer ? 'customer-portal' : isDriver ? 'driver-portal' : 'dashboard')}
+          onFallback={() => setActivePage(isAdmin ? 'admin' : isCustomer ? 'customer-portal' : isDriver ? 'driver-portal' : isManager ? 'manager-portal' : 'dashboard')}
         >
           {renderPage()}
         </ProtectedRoute>

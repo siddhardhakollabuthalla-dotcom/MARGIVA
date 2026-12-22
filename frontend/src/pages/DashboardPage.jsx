@@ -31,14 +31,19 @@ export default function DashboardPage({ onNavigate, refreshKey = 0 }) {
   const [summary, setSummary] = useState(null);
   const [tracking, setTracking] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
+    setError('');
     Promise.all([api.get('/api/dashboard/summary'), api.get('/api/tracking/vehicles')])
       .then(([s, t]) => {
         if (!active) return;
         setSummary(s);
         setTracking(t);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not load dashboard summary.');
       })
       .finally(() => active && setLoading(false));
     return () => {
@@ -46,7 +51,16 @@ export default function DashboardPage({ onNavigate, refreshKey = 0 }) {
     };
   }, [refreshKey]);
 
-  if (loading || !summary) return <LoadingState text="Loading dispatch overview…" />;
+  if (loading) return <LoadingState text="Loading dispatch overview…" />;
+
+  if (error || !summary) {
+    return (
+      <div className="card p-8 text-center space-y-2 max-w-md mx-auto">
+        <div className="text-sm font-semibold text-[#B91C1C]">Could not load dispatch overview</div>
+        <div className="text-xs text-[#6E6B63]">{error || 'Unexpected empty response.'}</div>
+      </div>
+    );
+  }
 
   const { kpis, charts, recent_deliveries, recent_notifications } = summary;
 

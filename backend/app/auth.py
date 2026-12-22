@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .database import get_db
-from .models import Customer, Role, User
+from .models import Customer, Depot, Notification, Role, User
 
 settings = get_settings()
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -376,6 +376,28 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
     full_name = str(user_meta.get("full_name") or email.split("@")[0]).strip()[:150]
     phone = user_meta.get("phone")
 
+    # Determine untrusted signup role *intent* from user_metadata.
+    # SECURITY: Never grant elevated roles automatically!
+    # Any requested role other than 'Customer' (User) starts locked as 'Pending'
+    # with least-privileged 'Customer' role until an Administrator approves it.
+    app_meta_role = app_meta.get("role")
+    if isinstance(app_meta_role, str) and app_meta_role.strip():
+        needs_approval = False
+        intent_role = role.name
+        depot_id = None
+    else:
+        intent_role = normalize_requested_role(user_meta.get("requested_role"))
+        needs_approval = intent_role not in SELF_APPROVABLE_ROLES
+        depot_id = None
+        raw_dep = user_meta.get("requested_depot_id")
+        if needs_approval and intent_role == "Depot Manager" and raw_dep:
+            try:
+                dep = db.query(Depot).filter(Depot.id == int(raw_dep)).first()
+                if dep:
+                    depot_id = dep.id
+            except (TypeError, ValueError):
+                depot_id = None
+
     # Non-usable random password hash so Supabase-managed accounts cannot log in via local password route
     user = User(
         email=email,
@@ -383,12 +405,26 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
         password_hash=hash_password(secrets.token_urlsafe(32)),
         role_id=role.id,
         phone=str(phone)[:40] if phone else None,
-        is_active=True,
-        approval_status="Approved",
-        requested_role=role.name,
+        is_active=not needs_approval,
+        approval_status="Pending" if needs_approval else "Approved",
+        requested_role=intent_role,
+        requested_depot_id=depot_id,
+        permissions=dict(DEFAULT_ROLE_PERMISSIONS.get(role.name, {})),
     )
     db.add(user)
     try:
+        db.flush()
+        if needs_approval:
+            db.add(
+                Notification(
+                    target_role="Administrator",
+                    notif_type="warning",
+                    title=f"Approval required: {intent_role} ({user.full_name})",
+                    message=f"{email} signed up requesting {intent_role} access. Review in Admin console.",
+                    entity_type="user",
+                    entity_id=user.id,
+                )
+            )
         db.commit()
         db.refresh(user)
     except IntegrityError:

@@ -46,6 +46,7 @@ export const NAV_GROUPS = [
   {
     label: 'Operations',
     items: [
+      { key: 'manager-portal', label: 'Manager hub', icon: LayoutDashboard, roles: ['Logistics Manager', 'Depot Manager'] },
       { key: 'dashboard', label: 'Overview', icon: LayoutDashboard, roles: MANAGE_ROLES },
       { key: 'tracking', label: 'Live map', icon: MapPin, roles: ALL_ROLES },
       { key: 'optimization', label: 'Route planner', icon: Route, roles: MANAGE_ROLES },
@@ -221,54 +222,56 @@ export default function Layout({
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="relative flex-1 max-w-sm hidden sm:block">
-              <Search className="w-3.5 h-3.5 text-[#8A877F] absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                onBlur={() => setTimeout(() => setSearchResults(null), 180)}
-                placeholder="Find truck, depot, customer, cargo…"
-                className="input-dark pl-8 py-1.5 text-[12px]"
-              />
-              {searchResults && (
-                <div className="absolute left-0 right-0 mt-1 bg-white border border-[#D4D0C5] rounded-md shadow-lg p-1.5 max-h-80 overflow-y-auto z-50">
-                  {Object.entries(searchResults).every(([, arr]) => arr.length === 0) ? (
-                    <div className="text-xs text-[#6E6B63] p-2">No matches.</div>
-                  ) : (
-                    Object.entries(searchResults).map(([group, items]) =>
-                      items.length ? (
-                        <div key={group} className="mb-1.5 last:mb-0">
-                          <div className="text-[10px] uppercase tracking-[0.06em] text-[#8A877F] px-2 py-1 font-semibold">
-                            {group}
+            {canManage && (
+              <div className="relative flex-1 max-w-sm hidden sm:block">
+                <Search className="w-3.5 h-3.5 text-[#8A877F] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onBlur={() => setTimeout(() => setSearchResults(null), 180)}
+                  placeholder="Find truck, depot, customer, cargo…"
+                  className="input-dark pl-8 py-1.5 text-[12px]"
+                />
+                {searchResults && (
+                  <div className="absolute left-0 right-0 mt-1 bg-white border border-[#D4D0C5] rounded-md shadow-lg p-1.5 max-h-80 overflow-y-auto z-50">
+                    {Object.entries(searchResults).every(([, arr]) => arr.length === 0) ? (
+                      <div className="text-xs text-[#6E6B63] p-2">No matches.</div>
+                    ) : (
+                      Object.entries(searchResults).map(([group, items]) =>
+                        items.length ? (
+                          <div key={group} className="mb-1.5 last:mb-0">
+                            <div className="text-[10px] uppercase tracking-[0.06em] text-[#8A877F] px-2 py-1 font-semibold">
+                              {group}
+                            </div>
+                            {items.map((it) => (
+                              <button
+                                key={`${group}-${it.id}`}
+                                onClick={() => {
+                                  const pageMap = {
+                                    vehicles: 'vehicles',
+                                    depots: 'depots',
+                                    customers: 'customers',
+                                    drivers: 'drivers',
+                                    cargo: 'cargo',
+                                  };
+                                  onNavigate(pageMap[group] || 'dashboard');
+                                  setSearchTerm('');
+                                  setSearchResults(null);
+                                }}
+                                className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F3F1EB] flex flex-col"
+                              >
+                                <span className="text-xs font-medium text-[#141413]">{it.label}</span>
+                                <span className="text-[11px] text-[#6E6B63]">{it.sub}</span>
+                              </button>
+                            ))}
                           </div>
-                          {items.map((it) => (
-                            <button
-                              key={`${group}-${it.id}`}
-                              onClick={() => {
-                                const pageMap = {
-                                  vehicles: 'vehicles',
-                                  depots: 'depots',
-                                  customers: 'customers',
-                                  drivers: 'drivers',
-                                  cargo: 'cargo',
-                                };
-                                onNavigate(pageMap[group] || 'dashboard');
-                                setSearchTerm('');
-                                setSearchResults(null);
-                              }}
-                              className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F3F1EB] flex flex-col"
-                            >
-                              <span className="text-xs font-medium text-[#141413]">{it.label}</span>
-                              <span className="text-[11px] text-[#6E6B63]">{it.sub}</span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : null
-                    )
-                  )}
-                </div>
-              )}
-            </div>
+                        ) : null
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

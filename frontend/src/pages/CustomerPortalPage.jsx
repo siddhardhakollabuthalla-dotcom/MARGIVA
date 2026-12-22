@@ -13,6 +13,7 @@ export default function CustomerPortalPage() {
   const [orders, setOrders] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     goods_id: '',
@@ -22,19 +23,21 @@ export default function CustomerPortalPage() {
   });
 
   const load = async () => {
+    setError('');
     try {
       const [g, o, d] = await Promise.all([
         api.get('/api/cargo/goods'),
         api.get('/api/customers/orders/list'),
         api.get('/api/deliveries'),
       ]);
-      setGoods(g);
-      setOrders(o);
-      setDeliveries(d);
-      if (g[0] && !form.goods_id) {
+      setGoods(g || []);
+      setOrders(o || []);
+      setDeliveries(d || []);
+      if (g?.[0] && !form.goods_id) {
         setForm((f) => ({ ...f, goods_id: String(g[0].id) }));
       }
     } catch (err) {
+      setError(err.message || 'Failed to load customer portal.');
       toast.error('Failed to load customer portal', err.message);
     } finally {
       setLoading(false);
@@ -69,18 +72,34 @@ export default function CustomerPortalPage() {
 
   if (loading) return <LoadingState text="Loading your portal…" />;
 
+  if (error) {
+    return (
+      <div className="card p-8 text-center space-y-3 max-w-md mx-auto">
+        <div className="text-sm font-semibold text-[#B91C1C]">Could not load customer dashboard</div>
+        <div className="text-xs text-[#6E6B63]">{error}</div>
+        <button onClick={load} className="btn-primary">Retry</button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 max-w-5xl">
-      <div>
-        <div className="text-[10.5px] font-mono uppercase tracking-[0.09em] text-[#0F766E] font-semibold">
-          Customer portal
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+        <div>
+          <div className="text-[10.5px] font-mono uppercase tracking-[0.09em] text-[#0F766E] font-semibold">
+            Customer dashboard
+          </div>
+          <h1 className="text-[20px] font-bold text-[#141413] tracking-[-0.02em]">
+            Welcome, {user?.full_name}
+          </h1>
+          <p className="text-xs text-[#6E6B63] mt-0.5">
+            {user?.email} · Place freight requests and track only your own orders and deliveries.
+          </p>
         </div>
-        <h1 className="text-[20px] font-bold text-[#141413] tracking-[-0.02em]">
-          Welcome, {user?.full_name}
-        </h1>
-        <p className="text-xs text-[#6E6B63] mt-0.5">
-          Place freight requests and track only your own orders and deliveries. Need Driver or Depot Manager access? Request approval from the Administrator.
-        </p>
+        <div className="flex items-center gap-2">
+          <StatusBadge status="Approved" />
+          <button onClick={load} className="btn-secondary py-1.5 px-3 text-xs">Refresh</button>
+        </div>
       </div>
 
       {/* Summary strip */}
@@ -108,57 +127,65 @@ export default function CustomerPortalPage() {
         <div className="text-[13px] font-semibold text-[#141413] flex items-center gap-1.5">
           <PackagePlus className="w-4 h-4 text-[#0F766E]" /> Request freight delivery
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-          <div className="md:col-span-2">
-            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Goods</label>
-            <select
-              className="input-dark py-1.5 text-xs"
-              value={form.goods_id}
-              onChange={(e) => setForm({ ...form, goods_id: e.target.value })}
-            >
-              {goods.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.category})
-                </option>
-              ))}
-            </select>
+        {goods.length === 0 ? (
+          <div className="p-4 rounded border border-[#E2DFD7] bg-[#FAF9F6] text-xs text-[#6E6B63]">
+            No goods catalog items are available yet. Once your Administrator adds goods in <b>Cargo ledger</b>, you can submit delivery requests here.
           </div>
-          <div>
-            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Quantity (t)</label>
-            <input
-              required
-              type="number"
-              min="0.5"
-              step="0.5"
-              className="input-dark py-1.5 text-xs"
-              value={form.requested_qty_tons}
-              onChange={(e) => setForm({ ...form, requested_qty_tons: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Priority</label>
-            <select
-              className="input-dark py-1.5 text-xs"
-              value={form.priority}
-              onChange={(e) => setForm({ ...form, priority: e.target.value })}
-            >
-              {['Low', 'Medium', 'High', 'Critical'].map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            className="input-dark py-1.5 text-xs flex-1"
-            placeholder="Delivery notes / unloading instructions (optional)"
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          />
-          <button type="submit" disabled={busy} className="btn-primary py-2 px-4 shrink-0">
-            {busy ? 'Submitting…' : 'Place order'}
-          </button>
-        </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <div className="md:col-span-2">
+                <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Goods</label>
+                <select
+                  className="input-dark py-1.5 text-xs"
+                  value={form.goods_id}
+                  onChange={(e) => setForm({ ...form, goods_id: e.target.value })}
+                >
+                  {goods.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Quantity (t)</label>
+                <input
+                  required
+                  type="number"
+                  min="0.5"
+                  step="0.5"
+                  className="input-dark py-1.5 text-xs"
+                  value={form.requested_qty_tons}
+                  onChange={(e) => setForm({ ...form, requested_qty_tons: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Priority</label>
+                <select
+                  className="input-dark py-1.5 text-xs"
+                  value={form.priority}
+                  onChange={(e) => setForm({ ...form, priority: e.target.value })}
+                >
+                  {['Low', 'Medium', 'High', 'Critical'].map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                className="input-dark py-1.5 text-xs flex-1"
+                placeholder="Delivery notes / unloading instructions (optional)"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+              <button type="submit" disabled={busy || !form.goods_id} className="btn-primary py-2 px-4 shrink-0">
+                {busy ? 'Submitting…' : 'Place order'}
+              </button>
+            </div>
+          </>
+        )}
       </form>
 
       {/* My Orders */}

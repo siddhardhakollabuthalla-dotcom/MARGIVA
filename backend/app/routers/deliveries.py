@@ -34,10 +34,13 @@ def list_deliveries(
         q = q.filter(Delivery.customer_id == current_user.customer_id)
     elif vehicle_id is not None:
         q = q.filter(Delivery.vehicle_id == vehicle_id)
-    elif role_name == "Driver" and current_user.driver_profile:
+    elif role_name == "Driver":
+        if not current_user.driver_profile:
+            return []
         veh_ids = [v.id for v in current_user.driver_profile.assigned_vehicles]
-        if veh_ids:
-            q = q.filter(Delivery.vehicle_id.in_(veh_ids))
+        if not veh_ids:
+            return []
+        q = q.filter(Delivery.vehicle_id.in_(veh_ids))
     deliveries = q.order_by(Delivery.updated_at.desc()).all()
     return [serialize_delivery(d) for d in deliveries]
 
