@@ -7,6 +7,7 @@ import { useAuth } from './context/AuthContext';
 import { useToast } from './context/ToastContext';
 
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
 const CargoPage = lazy(() => import('./pages/CargoPage'));
 const CustomerLoginPage = lazy(() => import('./pages/CustomerLoginPage'));
@@ -17,6 +18,7 @@ const DeliveriesPage = lazy(() => import('./pages/DeliveriesPage'));
 const DepotNetworkPage = lazy(() => import('./pages/DepotNetworkPage'));
 const DepotsPage = lazy(() => import('./pages/DepotsPage'));
 const DispatchBoardPage = lazy(() => import('./pages/DispatchBoardPage'));
+const DriverLoginPage = lazy(() => import('./pages/DriverLoginPage'));
 const DriverPortalPage = lazy(() => import('./pages/DriverPortalPage'));
 const DriversPage = lazy(() => import('./pages/DriversPage'));
 const EmergencyRecoveryPage = lazy(() => import('./pages/EmergencyRecoveryPage'));
@@ -65,14 +67,21 @@ export default function App() {
   const [simBusy, setSimBusy] = useState(false);
   const [portalMode, setPortalMode] = useState(() => {
     const p = window.location.pathname.toLowerCase();
+    if (p.includes('/admin')) return 'admin';
+    if (p.includes('/driver') || p.includes('/staff')) return 'driver';
     if (p.includes('/manager')) return 'manager';
-    if (p.includes('/staff') || p.includes('/driver') || p.includes('/admin')) return 'staff';
     return 'customer';
   });
 
   const switchPortal = (mode) => {
     setPortalMode(mode);
-    const nextPath = mode === 'manager' ? '/manager/login' : mode === 'staff' ? '/staff/login' : '/customer/login';
+    const pathMap = {
+      customer: '/customer/login',
+      manager: '/manager/login',
+      driver: '/driver/login',
+      admin: '/admin/login',
+    };
+    const nextPath = pathMap[mode] || '/customer/login';
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath);
     }
@@ -160,8 +169,12 @@ export default function App() {
           </div>
         }
       >
-        {passwordRecovery || portalMode === 'staff' ? (
+        {passwordRecovery ? (
           <LoginPage onSwitchPortal={switchPortal} />
+        ) : portalMode === 'admin' ? (
+          <AdminLoginPage onSwitchPortal={switchPortal} />
+        ) : portalMode === 'driver' ? (
+          <DriverLoginPage onSwitchPortal={switchPortal} />
         ) : portalMode === 'manager' ? (
           <ManagerLoginPage onSwitchPortal={switchPortal} />
         ) : (

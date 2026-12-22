@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Mail } from 'lucide-react';
 import AnimatedFleetHero from '../components/AnimatedFleetHero';
+import PortalSwitcher from '../components/PortalSwitcher';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -84,29 +85,8 @@ export default function CustomerLoginPage({ onSwitchPortal }) {
             </span>
           </div>
 
-          {/* Unified Portal Switcher */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#EFECE5] border border-[#DFDBD2] text-[11px] font-semibold">
-            <button
-              type="button"
-              className="py-1.5 rounded-[4px] bg-white text-[#141413] shadow-[0_1px_2px_rgba(20,20,19,0.08)]"
-            >
-              Customer
-            </button>
-            <button
-              type="button"
-              onClick={() => onSwitchPortal('manager')}
-              className="py-1.5 rounded-[4px] text-[#5D5B55] hover:text-[#141413] transition-colors"
-            >
-              Manager
-            </button>
-            <button
-              type="button"
-              onClick={() => onSwitchPortal('staff')}
-              className="py-1.5 rounded-[4px] text-[#5D5B55] hover:text-[#141413] transition-colors"
-            >
-              Driver / Admin
-            </button>
-          </div>
+          {/* Unified 4-Role Portal Switcher */}
+          <PortalSwitcher active="customer" onSwitchPortal={onSwitchPortal} />
         </div>
 
         <div className="my-7 space-y-5">
