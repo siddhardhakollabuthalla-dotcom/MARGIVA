@@ -36,7 +36,7 @@ def identify_replacement_candidates(
     b_id = int(broken_vehicle["id"])
     total_required_tons = round(sum(float(i["weight_tons"]) for i in undelivered_items), 3)
 
-    candidates: List[Dict] = []
+    eligible_records: List[Dict] = []
     excluded: List[Dict] = []
 
     for v in all_vehicles:
@@ -76,20 +76,66 @@ def identify_replacement_candidates(
             ),
             3,
         )
-
-        # Geodesic + calibrated road distance
         straight_km = haversine_km(b_lat, b_lon, float(v["latitude"]), float(v["longitude"]))
-        if ds is not None and straight_km > 0.05:
-            road_km, eta_min, dist_src = ds.pair_distance_km(
-                (float(v["latitude"]), float(v["longitude"])), (b_lat, b_lon)
-            )
+        can_take_full = full_compat and (free_cap + 1e-6 >= total_required_tons)
+        can_take_partial = compatible_item_weight > 0 and free_cap > 0.05
+        eligible_records.append(
+            {
+                "v": v,
+                "vid": vid,
+                "status": status,
+                "free_cap": free_cap,
+                "full_compat": full_compat,
+                "incompatible_cats": incompatible_cats,
+                "compatible_item_weight": compatible_item_weight,
+                "straight_km": straight_km,
+                "can_take_full": can_take_full,
+                "can_take_partial": can_take_partial,
+            }
+        )
+
+    # Pre-rank in memory and batch-query OSRM /table ONCE for the top candidates
+    # instead of firing one sequential HTTP request per truck.
+    eligible_records.sort(
+        key=lambda r: (
+            0 if r["can_take_full"] else (1 if r["can_take_partial"] else 2),
+            r["straight_km"],
+        )
+    )
+    osrm_batch = eligible_records[: min(len(eligible_records), 40)]
+    batch_origins = [(float(r["v"]["latitude"]), float(r["v"]["longitude"])) for r in osrm_batch]
+    if ds is not None and batch_origins:
+        batch_km, batch_min, batch_src = ds.compute_distances_to_target(batch_origins, (b_lat, b_lon))
+    else:
+        batch_km = [round(r["straight_km"] * 1.24, 3) for r in osrm_batch]
+        batch_min = [round((km / avg_speed_kmh) * 60.0, 1) for km in batch_km]
+        batch_src = "Geodesic Road-Calibrated"
+
+    road_lookup = {
+        osrm_batch[i]["vid"]: (batch_km[i], batch_min[i], batch_src)
+        for i in range(len(osrm_batch))
+    }
+
+    candidates: List[Dict] = []
+    for r in eligible_records:
+        v = r["v"]
+        vid = r["vid"]
+        status = r["status"]
+        free_cap = r["free_cap"]
+        full_compat = r["full_compat"]
+        incompatible_cats = r["incompatible_cats"]
+        compatible_item_weight = r["compatible_item_weight"]
+        straight_km = r["straight_km"]
+        can_take_full = r["can_take_full"]
+        can_take_partial = r["can_take_partial"]
+
+        if vid in road_lookup and straight_km > 0.05:
+            road_km, eta_min, dist_src = road_lookup[vid]
         else:
             road_km = round(straight_km * 1.24, 3)
             eta_min = round((road_km / avg_speed_kmh) * 60.0, 1)
             dist_src = "Geodesic Road-Calibrated"
 
-        can_take_full = full_compat and (free_cap + 1e-6 >= total_required_tons)
-        can_take_partial = compatible_item_weight > 0 and free_cap > 0.05
         coverage_pct = (
             round(min(100.0, (min(free_cap, compatible_item_weight) / total_required_tons) * 100.0), 1)
             if total_required_tons > 0

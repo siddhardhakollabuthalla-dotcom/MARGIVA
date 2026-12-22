@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import LoginPage from '../pages/LoginPage';
 import { LoadingState } from './EmptyState';
+
+const LoginPage = lazy(() => import('../pages/LoginPage'));
 
 export default function ProtectedRoute({ allowedRoles = null, onFallback, children }) {
   const { user, loading } = useAuth();
@@ -16,7 +17,11 @@ export default function ProtectedRoute({ allowedRoles = null, onFallback, childr
   }
 
   if (!user) {
-    return <LoginPage />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center"><LoadingState text="Loading…" /></div>}>
+        <LoginPage />
+      </Suspense>
+    );
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {

@@ -44,18 +44,23 @@ _startup_error: str | None = None
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _startup_error
-    # Ensure schema exists & seed realistic corridor demo data on first boot
-    try:
-        Base.metadata.create_all(bind=engine)
-        db = SessionLocal()
+    # On serverless (Vercel), schema migrations are already applied in PostgreSQL;
+    # skipping create_all/seed removes seconds of cross-region round-trips on every cold start.
+    run_startup_init = os.getenv("RUN_STARTUP_DB_INIT", "0" if IS_SERVERLESS else "1") == "1"
+    if run_startup_init:
         try:
-            seed_database(db, force_reset=False, include_demo=False)
-        finally:
-            db.close()
+            Base.metadata.create_all(bind=engine)
+            db = SessionLocal()
+            try:
+                seed_database(db, force_reset=False, include_demo=False)
+            finally:
+                db.close()
+            _startup_error = None
+        except Exception as exc:
+            _startup_error = str(exc)
+            logger.exception("Startup DB init warning: %s", exc)
+    else:
         _startup_error = None
-    except Exception as exc:
-        _startup_error = str(exc)
-        logger.exception("Startup DB init warning: %s", exc)
 
     if settings.GPS_SIMULATION_ENABLED and not IS_SERVERLESS:
         gps_simulator.start()

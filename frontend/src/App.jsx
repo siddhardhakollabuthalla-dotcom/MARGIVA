@@ -1,31 +1,32 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { api, createFleetWebSocket } from './api/client';
 import { LoadingState } from './components/EmptyState';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import { useAuth } from './context/AuthContext';
 import { useToast } from './context/ToastContext';
-import AdminDashboardPage from './pages/AdminDashboardPage';
-import AnalyticsPage from './pages/AnalyticsPage';
-import CargoPage from './pages/CargoPage';
-import CustomerLoginPage from './pages/CustomerLoginPage';
-import CustomerPortalPage from './pages/CustomerPortalPage';
-import CustomersPage from './pages/CustomersPage';
-import DashboardPage from './pages/DashboardPage';
-import DeliveriesPage from './pages/DeliveriesPage';
-import DepotNetworkPage from './pages/DepotNetworkPage';
-import DepotsPage from './pages/DepotsPage';
-import DispatchBoardPage from './pages/DispatchBoardPage';
-import DriverPortalPage from './pages/DriverPortalPage';
-import DriversPage from './pages/DriversPage';
-import EmergencyRecoveryPage from './pages/EmergencyRecoveryPage';
-import LiveTrackingPage from './pages/LiveTrackingPage';
-import LoginPage from './pages/LoginPage';
-import ManagerDashboardPage from './pages/ManagerDashboardPage';
-import ManagerLoginPage from './pages/ManagerLoginPage';
-import RouteOptimizationPage from './pages/RouteOptimizationPage';
-import SettingsPage from './pages/SettingsPage';
-import VehiclesPage from './pages/VehiclesPage';
+
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const CargoPage = lazy(() => import('./pages/CargoPage'));
+const CustomerLoginPage = lazy(() => import('./pages/CustomerLoginPage'));
+const CustomerPortalPage = lazy(() => import('./pages/CustomerPortalPage'));
+const CustomersPage = lazy(() => import('./pages/CustomersPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const DeliveriesPage = lazy(() => import('./pages/DeliveriesPage'));
+const DepotNetworkPage = lazy(() => import('./pages/DepotNetworkPage'));
+const DepotsPage = lazy(() => import('./pages/DepotsPage'));
+const DispatchBoardPage = lazy(() => import('./pages/DispatchBoardPage'));
+const DriverPortalPage = lazy(() => import('./pages/DriverPortalPage'));
+const DriversPage = lazy(() => import('./pages/DriversPage'));
+const EmergencyRecoveryPage = lazy(() => import('./pages/EmergencyRecoveryPage'));
+const LiveTrackingPage = lazy(() => import('./pages/LiveTrackingPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const ManagerDashboardPage = lazy(() => import('./pages/ManagerDashboardPage'));
+const ManagerLoginPage = lazy(() => import('./pages/ManagerLoginPage'));
+const RouteOptimizationPage = lazy(() => import('./pages/RouteOptimizationPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const VehiclesPage = lazy(() => import('./pages/VehiclesPage'));
 
 const MANAGE_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager'];
 const MANAGER_ONLY = ['Logistics Manager', 'Depot Manager', 'Administrator'];
@@ -94,12 +95,14 @@ export default function App() {
   }, [user?.id, isAdmin, isManager, isDriver, isCustomer]);
 
   useEffect(() => {
-    if (!user || isDriver || isCustomer) return;
+    // Avoid duplicating /api/dashboard/summary when DashboardPage loads it itself
+    // or slowing down Admin Console initial paint with an extra heavy overview call.
+    if (!user || isDriver || isCustomer || activePage === 'dashboard' || activePage === 'admin') return;
     api
       .get('/api/dashboard/summary')
       .then((s) => setOpenEmergencies(s?.kpis?.open_emergencies || 0))
       .catch(() => {});
-  }, [user, isDriver, isCustomer, refreshKey]);
+  }, [user, isDriver, isCustomer, activePage, refreshKey]);
 
   // Authenticated WebSocket listener for live GPS & emergency push alerts (internal fleet roles only)
   useEffect(() => {
@@ -149,13 +152,23 @@ export default function App() {
   }
 
   if (!user || passwordRecovery) {
-    if (passwordRecovery || portalMode === 'staff') {
-      return <LoginPage onSwitchPortal={switchPortal} />;
-    }
-    if (portalMode === 'manager') {
-      return <ManagerLoginPage onSwitchPortal={switchPortal} />;
-    }
-    return <CustomerLoginPage onSwitchPortal={switchPortal} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center">
+            <LoadingState text="Loading MARGVIA…" />
+          </div>
+        }
+      >
+        {passwordRecovery || portalMode === 'staff' ? (
+          <LoginPage onSwitchPortal={switchPortal} />
+        ) : portalMode === 'manager' ? (
+          <ManagerLoginPage onSwitchPortal={switchPortal} />
+        ) : (
+          <CustomerLoginPage onSwitchPortal={switchPortal} />
+        )}
+      </Suspense>
+    );
   }
 
   const renderPage = () => {
@@ -167,7 +180,13 @@ export default function App() {
       case 'manager-portal':
         return <ManagerDashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
       case 'dashboard':
-        return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
+        return (
+          <DashboardPage
+            onNavigate={setActivePage}
+            refreshKey={refreshKey}
+            onEmergencyCount={setOpenEmergencies}
+          />
+        );
       case 'depots':
         return <DepotsPage onRefreshAll={bumpRefresh} />;
       case 'depot-approvals':
@@ -214,7 +233,9 @@ export default function App() {
           allowedRoles={ROUTE_ROLES[activePage] || MANAGE_ROLES}
           onFallback={() => setActivePage(isAdmin ? 'admin' : isCustomer ? 'customer-portal' : isDriver ? 'driver-portal' : isManager ? 'manager-portal' : 'dashboard')}
         >
-          {renderPage()}
+          <Suspense fallback={<LoadingState text="Loading view…" />}>
+            {renderPage()}
+          </Suspense>
         </ProtectedRoute>
       </Layout>
     </ProtectedRoute>

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..auth import get_current_user, require_permission
 from ..database import get_db
@@ -24,7 +24,12 @@ def list_deliveries(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(Delivery)
+    q = db.query(Delivery).options(
+        joinedload(Delivery.cargo),
+        joinedload(Delivery.customer),
+        joinedload(Delivery.depot),
+        joinedload(Delivery.vehicle),
+    )
     role_name = current_user.role.name if current_user.role else "Customer"
     if status_filter:
         q = q.filter(Delivery.status == status_filter)

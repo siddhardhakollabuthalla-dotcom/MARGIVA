@@ -288,6 +288,60 @@ class DistanceMatrixService:
         total_dur = round((total_km / self.avg_speed_kmh) * 60.0, 2)
         return round(total_km, 3), total_dur, polyline, "Local Road-Graph A* (OSRM Fallback)"
 
+    def compute_distances_to_target(
+        self,
+        origins: Sequence[Tuple[float, float]],
+        target: Tuple[float, float],
+    ) -> Tuple[List[float], List[float], str]:
+        """
+        Batch road distances & ETAs from many origin points to ONE target point
+        using a single OSRM /table call (falls back to road-calibrated haversine).
+        """
+        n = len(origins)
+        if n == 0:
+            return [], [], "empty"
+
+        t_lat, t_lon = target
+        if self._osrm_available() and n <= 80:
+            try:
+                # Index 0 is target; indices 1..n are origins
+                coords = [(t_lat, t_lon)] + list(origins)
+                coords_str = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in coords)
+                sources = ";".join(str(i) for i in range(1, n + 1))
+                url = (
+                    f"{self.osrm_url}/table/v1/driving/{coords_str}"
+                    f"?sources={sources}&destinations=0&annotations=distance,duration"
+                )
+                with httpx.Client(timeout=self.timeout_seconds) as client:
+                    resp = client.get(url)
+                    resp.raise_for_status()
+                    data = resp.json()
+                dists = data.get("distances")
+                durs = data.get("durations")
+                if data.get("code") == "Ok" and dists and durs and len(dists) == n:
+                    out_km = []
+                    out_min = []
+                    for i in range(n):
+                        raw_d = dists[i][0] if dists[i] else None
+                        raw_t = durs[i][0] if durs[i] else None
+                        if raw_d is None or raw_t is None:
+                            h_km = haversine_km(origins[i][0], origins[i][1], t_lat, t_lon) * self.road_factor
+                            out_km.append(round(h_km, 3))
+                            out_min.append(round((h_km / self.avg_speed_kmh) * 60.0, 1))
+                        else:
+                            out_km.append(round(float(raw_d) / 1000.0, 3))
+                            out_min.append(round(float(raw_t) / 60.0, 1))
+                    return out_km, out_min, "OSRM Road Network"
+            except Exception:
+                self._mark_osrm_down()
+
+        out_km = [
+            round(haversine_km(lat, lon, t_lat, t_lon) * self.road_factor, 3)
+            for lat, lon in origins
+        ]
+        out_min = [round((d / self.avg_speed_kmh) * 60.0, 1) for d in out_km]
+        return out_km, out_min, "Geodesic Road-Calibrated"
+
     def pair_distance_km(self, p1: Tuple[float, float], p2: Tuple[float, float]) -> Tuple[float, float, str]:
         """Fast pair road distance & ETA in minutes."""
         d_km, dur_min, _, src = self.compute_route_geometry([p1, p2])

@@ -7,7 +7,7 @@ import uuid
 from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..auth import DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, hash_password, require_roles
 from ..database import get_db
@@ -74,10 +74,22 @@ def _serialize_driver_admin(d: Driver) -> Dict:
     }
 
 
-def _serialize_depot_admin(db: Session, dep: Depot) -> Dict:
-    u = db.query(User).filter(User.managed_depot_id == dep.id).order_by(User.id.asc()).first()
+def _serialize_depot_admin(
+    db: Session,
+    dep: Depot,
+    users_by_depot: Dict[int, User] | None = None,
+    users_by_email: Dict[str, User] | None = None,
+) -> Dict:
+    if users_by_depot is not None:
+        u = users_by_depot.get(dep.id)
+    else:
+        u = db.query(User).filter(User.managed_depot_id == dep.id).order_by(User.id.asc()).first()
     if not u and dep.contact_email:
-        u = db.query(User).filter(User.email == dep.contact_email.lower()).first()
+        email_key = dep.contact_email.lower()
+        if users_by_email is not None:
+            u = users_by_email.get(email_key)
+        else:
+            u = db.query(User).filter(User.email == email_key).first()
     role_name = u.role.name if (u and u.role) else "Depot Manager"
     return {
         "depot_id": dep.id,
@@ -133,15 +145,63 @@ def admin_overview(
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("Administrator")),
 ):
-    users = db.query(User).order_by(User.id.asc()).all()
-    drivers = db.query(Driver).order_by(Driver.id.asc()).all()
-    depots = db.query(Depot).order_by(Depot.id.asc()).all()
-    vehicles = db.query(Vehicle).order_by(Vehicle.id.desc()).all()
-    docs = db.query(VehicleDocument).order_by(VehicleDocument.uploaded_at.desc()).all()
-    history_rows = db.query(ApprovalHistory).order_by(ApprovalHistory.created_at.desc()).limit(60).all()
+    users = (
+        db.query(User)
+        .options(
+            joinedload(User.role),
+            joinedload(User.requested_depot),
+            joinedload(User.managed_depot),
+            joinedload(User.driver_profile)
+            .selectinload(Driver.assigned_vehicles)
+            .selectinload(Vehicle.documents),
+        )
+        .order_by(User.id.asc())
+        .all()
+    )
+    drivers = (
+        db.query(Driver)
+        .options(
+            joinedload(Driver.user).joinedload(User.role),
+            selectinload(Driver.assigned_vehicles),
+        )
+        .order_by(Driver.id.asc())
+        .all()
+    )
+    depots = db.query(Depot).options(selectinload(Depot.vehicles)).order_by(Depot.id.asc()).all()
+    vehicles = (
+        db.query(Vehicle)
+        .options(
+            joinedload(Vehicle.driver),
+            joinedload(Vehicle.depot),
+            selectinload(Vehicle.documents),
+        )
+        .order_by(Vehicle.id.desc())
+        .all()
+    )
+    docs = (
+        db.query(VehicleDocument)
+        .options(joinedload(VehicleDocument.vehicle), joinedload(VehicleDocument.driver))
+        .order_by(VehicleDocument.uploaded_at.desc())
+        .all()
+    )
+    history_rows = (
+        db.query(ApprovalHistory)
+        .options(joinedload(ApprovalHistory.user), joinedload(ApprovalHistory.actor))
+        .order_by(ApprovalHistory.created_at.desc())
+        .limit(60)
+        .all()
+    )
+
+    users_by_depot: Dict[int, User] = {}
+    users_by_email: Dict[str, User] = {}
+    for u in users:
+        if u.managed_depot_id and u.managed_depot_id not in users_by_depot:
+            users_by_depot[u.managed_depot_id] = u
+        if u.email:
+            users_by_email[u.email.lower()] = u
 
     driver_rows = [_serialize_driver_admin(d) for d in drivers]
-    depot_rows = [_serialize_depot_admin(db, dep) for dep in depots]
+    depot_rows = [_serialize_depot_admin(db, dep, users_by_depot, users_by_email) for dep in depots]
     user_rows = [_serialize_user_admin(u) for u in users]
     vehicle_rows = [serialize_vehicle(v, include_cargo=False) for v in vehicles]
     doc_rows = [serialize_document(doc) for doc in docs]

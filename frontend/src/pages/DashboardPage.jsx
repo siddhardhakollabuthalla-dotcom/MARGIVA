@@ -27,7 +27,7 @@ const TOOLTIP_STYLE = {
   boxShadow: '0 4px 12px rgba(20,20,19,0.08)',
 };
 
-export default function DashboardPage({ onNavigate, refreshKey = 0 }) {
+export default function DashboardPage({ onNavigate, refreshKey = 0, onEmergencyCount }) {
   const [summary, setSummary] = useState(null);
   const [tracking, setTracking] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +41,9 @@ export default function DashboardPage({ onNavigate, refreshKey = 0 }) {
         if (!active) return;
         setSummary(s);
         setTracking(t);
+        if (onEmergencyCount) {
+          onEmergencyCount(s?.kpis?.open_emergencies || 0);
+        }
       })
       .catch((err) => {
         if (active) setError(err.message || 'Could not load dashboard summary.');

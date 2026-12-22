@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..auth import get_current_user, require_permission
 from ..database import get_db
-from ..models import Customer, Depot, Route, User, Vehicle, VehicleLocation
+from ..models import Cargo, Customer, Depot, Route, RouteStop, User, Vehicle, VehicleLocation
 from ..schemas import LocationUpdate
 from ..services.fleet_service import serialize_vehicle
 from ..ws_manager import ws_manager
@@ -17,10 +17,30 @@ router = APIRouter(prefix="/api/tracking", tags=["Tracking"])
 
 @router.get("/vehicles")
 def get_live_fleet(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    vehicles = db.query(Vehicle).order_by(Vehicle.id.asc()).all()
-    depots = db.query(Depot).order_by(Depot.id.asc()).all()
+    vehicles = (
+        db.query(Vehicle)
+        .options(
+            joinedload(Vehicle.driver),
+            joinedload(Vehicle.depot),
+            selectinload(Vehicle.documents),
+            selectinload(Vehicle.cargo_items).joinedload(Cargo.loading_depot),
+            selectinload(Vehicle.cargo_items).joinedload(Cargo.destination_customer),
+        )
+        .order_by(Vehicle.id.asc())
+        .all()
+    )
+    depots = db.query(Depot).options(selectinload(Depot.vehicles)).order_by(Depot.id.asc()).all()
     customers = db.query(Customer).order_by(Customer.id.asc()).all()
-    active_routes = db.query(Route).filter(Route.is_active.is_(True)).all()
+    active_routes = (
+        db.query(Route)
+        .options(
+            joinedload(Route.vehicle),
+            selectinload(Route.stops).joinedload(RouteStop.customer),
+            selectinload(Route.stops).joinedload(RouteStop.depot),
+        )
+        .filter(Route.is_active.is_(True))
+        .all()
+    )
 
     return {
         "gps_mode": "simulated",

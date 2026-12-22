@@ -95,7 +95,17 @@ export default function Layout({
 
   useEffect(() => {
     api.get('/api/notifications').then(setNotifications).catch(() => {});
-  }, [activePage, openEmergencies]);
+  }, [openEmergencies]);
+
+  const toggleNotifications = () => {
+    setNotifOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        api.get('/api/notifications').then(setNotifications).catch(() => {});
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const trimmed = searchTerm.trim();
@@ -292,7 +302,7 @@ export default function Layout({
 
             <div className="relative">
               <button
-                onClick={() => setNotifOpen((o) => !o)}
+                onClick={toggleNotifications}
                 className="relative p-1.5 rounded-md bg-white border border-[#D4D0C5] text-[#4F4D47] hover:text-[#141413] hover:bg-[#F3F1EB]"
                 aria-label="Notifications"
               >

@@ -6,7 +6,8 @@ import csv
 import io
 from typing import Dict, List
 
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 
 from ..config import get_settings
 from ..models import (
@@ -27,12 +28,17 @@ from .fleet_service import UNDELIVERED_CARGO_STATUSES
 def compute_dashboard_summary(db: Session) -> Dict:
     s = get_settings()
     vehicles = db.query(Vehicle).all()
-    depots = db.query(Depot).all()
-    customers = db.query(Customer).all()
-    deliveries = db.query(Delivery).all()
-    cargo_all = db.query(Cargo).all()
-    active_routes = db.query(Route).filter(Route.is_active.is_(True)).all()
-    open_breakdowns = db.query(Breakdown).filter(Breakdown.status != "Recovered").all()
+    depots_count = db.query(func.count(Depot.id)).scalar() or 0
+    customers_count = db.query(func.count(Customer.id)).scalar() or 0
+    deliveries_status = db.query(Delivery.status).all()
+    cargo_rows = db.query(Cargo.goods_category, Cargo.weight_tons, Cargo.delivery_status).all()
+    active_route_distances = [
+        float(r[0] or 0.0)
+        for r in db.query(Route.total_distance_km).filter(Route.is_active.is_(True)).all()
+    ]
+    open_breakdowns_count = (
+        db.query(func.count(Breakdown.id)).filter(Breakdown.status != "Recovered").scalar() or 0
+    )
     latest_run = db.query(OptimizationRun).order_by(OptimizationRun.created_at.desc()).first()
 
     total_trucks = len(vehicles)
@@ -45,12 +51,12 @@ def compute_dashboard_summary(db: Session) -> Dict:
     total_current_cargo = sum(float(v.current_cargo_tons) for v in vehicles)
     utilization_pct = round((total_current_cargo / total_max_cap) * 100.0, 1) if total_max_cap > 0 else 0.0
 
-    total_deliveries = len(deliveries)
-    completed_deliveries = sum(1 for d in deliveries if d.status == "Delivered")
-    pending_deliveries = sum(1 for d in deliveries if d.status not in {"Delivered", "Cancelled"})
+    total_deliveries = len(deliveries_status)
+    completed_deliveries = sum(1 for (st,) in deliveries_status if st == "Delivered")
+    pending_deliveries = sum(1 for (st,) in deliveries_status if st not in {"Delivered", "Cancelled"})
 
     total_distance_km = round(
-        sum(float(v.total_distance_km) for v in vehicles) + sum(float(r.total_distance_km) for r in active_routes),
+        sum(float(v.total_distance_km) for v in vehicles) + sum(active_route_distances),
         2,
     )
     avg_eff = (
@@ -68,9 +74,9 @@ def compute_dashboard_summary(db: Session) -> Dict:
 
     # Cargo category distribution chart
     cargo_by_cat: Dict[str, float] = {}
-    for c in cargo_all:
-        if c.delivery_status in UNDELIVERED_CARGO_STATUSES or c.delivery_status == "Delivered":
-            cargo_by_cat[c.goods_category] = round(cargo_by_cat.get(c.goods_category, 0.0) + float(c.weight_tons), 2)
+    for goods_category, weight_tons, delivery_status in cargo_rows:
+        if delivery_status in UNDELIVERED_CARGO_STATUSES or delivery_status == "Delivered":
+            cargo_by_cat[goods_category] = round(cargo_by_cat.get(goods_category, 0.0) + float(weight_tons), 2)
 
     # Utilization by vehicle chart
     veh_util = [
@@ -91,7 +97,15 @@ def compute_dashboard_summary(db: Session) -> Dict:
         db.query(Notification).order_by(Notification.created_at.desc()).limit(10).all()
     )
     recent_deliveries = (
-        db.query(Delivery).order_by(Delivery.updated_at.desc()).limit(8).all()
+        db.query(Delivery)
+        .options(
+            joinedload(Delivery.customer),
+            joinedload(Delivery.vehicle),
+            joinedload(Delivery.cargo),
+        )
+        .order_by(Delivery.updated_at.desc())
+        .limit(8)
+        .all()
     )
 
     return {
@@ -101,8 +115,8 @@ def compute_dashboard_summary(db: Session) -> Dict:
             "available_trucks": available_trucks,
             "maintenance_trucks": maintenance_trucks,
             "breakdown_trucks": breakdown_trucks,
-            "total_depots": len(depots),
-            "total_customers": len(customers),
+            "total_depots": depots_count,
+            "total_customers": customers_count,
             "total_deliveries": total_deliveries,
             "pending_deliveries": pending_deliveries,
             "completed_deliveries": completed_deliveries,
@@ -112,7 +126,7 @@ def compute_dashboard_summary(db: Session) -> Dict:
             "total_distance_km": total_distance_km,
             "estimated_cost": estimated_cost,
             "distance_saved_km": round(latest_run.distance_saved_km, 2) if latest_run else 0.0,
-            "open_emergencies": len(open_breakdowns),
+            "open_emergencies": open_breakdowns_count,
         },
         "data_quality_note": (
             "GPS positions are simulated for demo mode. Fuel and transportation costs are "
@@ -154,7 +168,7 @@ def compute_full_analytics(db: Session) -> Dict:
     s = get_settings()
     vehicles = db.query(Vehicle).all()
     depots = db.query(Depot).all()
-    cargo_all = db.query(Cargo).all()
+    cargo_all = db.query(Cargo).options(joinedload(Cargo.loading_depot)).all()
     routes = db.query(Route).all()
     opt_runs = db.query(OptimizationRun).order_by(OptimizationRun.created_at.desc()).all()
     breakdowns = db.query(Breakdown).all()

@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..auth import get_current_user, require_roles
 from ..database import get_db
-from ..models import Depot, Driver, User, Vehicle
+from ..models import Cargo, Depot, Driver, User, Vehicle
 from ..schemas import VehicleCreate, VehicleUpdate
 from ..services.fleet_service import serialize_cargo, serialize_vehicle, UNDELIVERED_CARGO_STATUSES
 
@@ -24,7 +24,16 @@ def list_vehicles(
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
 ):
-    q = db.query(Vehicle)
+    q = db.query(Vehicle).options(
+        joinedload(Vehicle.driver),
+        joinedload(Vehicle.depot),
+        selectinload(Vehicle.documents),
+    )
+    if include_cargo:
+        q = q.options(
+            selectinload(Vehicle.cargo_items).joinedload(Cargo.loading_depot),
+            selectinload(Vehicle.cargo_items).joinedload(Cargo.destination_customer),
+        )
     if status_filter:
         q = q.filter(Vehicle.status == status_filter)
     if depot_id is not None:
