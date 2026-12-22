@@ -44,6 +44,17 @@ const CORRIDORS = [
 
 const HUB_MAP = Object.fromEntries(HUBS.map((h) => [h.code, h]));
 
+function drawRoundRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
 function quadPoint(p0, cp, p1, t) {
   const inv = 1 - t;
   return {
@@ -112,7 +123,7 @@ const COPY_BY_VARIANT = {
 };
 
 /* ---------- SCENE 1 & 2: 3D Tilted Corridor Map (Customer + Manager Recovery) ---------- */
-function CorridorMapCanvas({ showRecovery = false }) {
+function CorridorMapCanvas({ showRecovery = false, paused = false }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -121,24 +132,23 @@ function CorridorMapCanvas({ showRecovery = false }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const W = 640;
     const H = 400;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const trucks = CORRIDORS.map((c, idx) => ({
       corridor: c,
       t: (idx * 0.19) % 1,
-      speed: (c.primary ? 0.0022 : 0.00145) + (idx % 3) * 0.00035,
+      speed: (c.primary ? 0.0046 : 0.0031) + (idx % 3) * 0.0007,
       dir: idx % 2 === 0 ? 1 : -1,
     }));
 
-    // Dedicated rescue trailer gliding from Tirupati -> Nellore breakdown site
     let rescueT = 0;
     let rafId = 0;
+    let frame = 0;
 
     const render = () => {
       ctx.clearRect(0, 0, W, H);
@@ -148,64 +158,66 @@ function CorridorMapCanvas({ showRecovery = false }) {
         const cp = { x: tr.corridor.cx, y: tr.corridor.cy };
         const prog = tr.dir === 1 ? tr.t : 1 - tr.t;
 
-        for (let k = 6; k >= 1; k--) {
-          const trailT = prog - k * 0.018 * tr.dir;
+        for (let k = 8; k >= 1; k--) {
+          const trailT = prog - k * 0.022 * tr.dir;
           if (trailT < 0 || trailT > 1) continue;
           const tp = quadPoint(p0, cp, p1, trailT);
           ctx.beginPath();
-          ctx.arc(tp.x, tp.y, Math.max(1.2, 4.2 - k * 0.45), 0, Math.PI * 2);
+          ctx.arc(tp.x, tp.y, Math.max(1.4, 5.2 - k * 0.45), 0, Math.PI * 2);
           ctx.fillStyle = tr.corridor.color;
-          ctx.globalAlpha = (7 - k) * 0.068;
+          ctx.globalAlpha = (9 - k) * 0.07;
           ctx.fill();
         }
         const pos = quadPoint(p0, cp, p1, prog);
-        ctx.globalAlpha = 0.22;
+        const halo = 10 + Math.sin(frame * 0.08) * 3;
+        ctx.globalAlpha = 0.28;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 9.5, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, halo, 0, Math.PI * 2);
         ctx.fillStyle = tr.corridor.color;
         ctx.fill();
         ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 4.2, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, 5.2, 0, Math.PI * 2);
         ctx.fillStyle = tr.corridor.color;
         ctx.fill();
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 2;
         ctx.strokeStyle = '#FFFFFF';
         ctx.stroke();
 
-        if (!reduceMotion) tr.t = (tr.t + tr.speed) % 1;
+        if (!paused) tr.t = (tr.t + tr.speed) % 1;
       });
 
       if (showRecovery) {
         const tpt = HUB_MAP.TPT;
         const nlr = HUB_MAP.NLR;
         const cp = { x: 292, y: 278 };
-        // Animated amber/rust emergency rescue beacon
         const rp = quadPoint(tpt, cp, nlr, rescueT);
         ctx.save();
-        ctx.globalAlpha = 0.3;
+        ctx.globalAlpha = 0.35;
         ctx.beginPath();
-        ctx.arc(rp.x, rp.y, 13, 0, Math.PI * 2);
+        ctx.arc(rp.x, rp.y, 14 + Math.sin(frame * 0.14) * 4, 0, Math.PI * 2);
         ctx.fillStyle = '#C2410C';
         ctx.fill();
         ctx.globalAlpha = 1;
         ctx.fillStyle = '#C2410C';
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(rp.x - 6, rp.y - 6, 12, 12, 3);
+        ctx.lineWidth = 2.2;
+        drawRoundRect(ctx, rp.x - 7, rp.y - 7, 14, 14, 3);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
-        if (!reduceMotion) rescueT = (rescueT + 0.0045) % 1;
+        if (!paused) rescueT = (rescueT + 0.0085) % 1;
       }
 
-      if (!reduceMotion) rafId = requestAnimationFrame(render);
+      if (!paused) {
+        frame += 1;
+        rafId = requestAnimationFrame(render);
+      }
     };
 
     render();
     return () => cancelAnimationFrame(rafId);
-  }, [showRecovery]);
+  }, [showRecovery, paused]);
 
   return (
     <div className="relative rounded-xl overflow-hidden aspect-[16/10] bg-[#ECEAE3]">
@@ -325,7 +337,7 @@ function CorridorMapCanvas({ showRecovery = false }) {
 }
 
 /* ---------- SCENE 3: Real-Life 3D Indian Expressway Highway POV (Driver Portal) ---------- */
-function HighwayCabCanvas() {
+function HighwayCabCanvas({ paused = false }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -334,13 +346,12 @@ function HighwayCabCanvas() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const W = 640;
     const H = 400;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     let tick = 0;
     let rafId = 0;
@@ -415,7 +426,7 @@ function HighwayCabCanvas() {
 
       // Rushing dashed highway lane dividers (true exponential perspective!)
       const dashCount = 10;
-      const offset = (tick * 0.024) % 1;
+      const offset = (tick * 0.036) % 1;
       for (let i = 0; i < dashCount; i++) {
         const z0 = ((i + offset) / dashCount);
         const z1 = z0 + 0.045;
@@ -456,8 +467,8 @@ function HighwayCabCanvas() {
         });
       }
 
-      // Highway overhead green NH-16 gantry sign passing overhead subtly
-      const gantryP = ((tick * 0.0045) % 1.4) - 0.15;
+      // Highway overhead green NH-16 gantry sign passing overhead
+      const gantryP = ((tick * 0.0068) % 1.4) - 0.15;
       if (gantryP > 0 && gantryP < 0.85) {
         const gp = gantryP * gantryP;
         const gy = horizonY + (H - horizonY) * gp * 0.55;
@@ -466,8 +477,7 @@ function HighwayCabCanvas() {
         ctx.fillStyle = '#0F766E';
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = Math.max(1, 2 * gp);
-        ctx.beginPath();
-        ctx.roundRect(vanishX - gw / 2, gy - 55 - gh, gw, gh, 4);
+        drawRoundRect(ctx, vanishX - gw / 2, gy - 55 - gh, gw, gh, 4);
         ctx.fill();
         ctx.stroke();
         if (gp > 0.18) {
@@ -493,15 +503,13 @@ function HighwayCabCanvas() {
       // Trailer rear tires
       ctx.fillStyle = '#141413';
       [-34, -22, 22, 34].forEach((ox) => {
-        ctx.beginPath();
-        ctx.roundRect(tx + ox - 5, ty + 30, 10, 18, 2);
+        drawRoundRect(ctx, tx + ox - 5, ty + 30, 10, 18, 2);
         ctx.fill();
       });
 
       // Side 3D container perspective depth face
       ctx.fillStyle = '#E6E2D8';
-      ctx.beginPath();
-      ctx.roundRect(tx - 44, ty - 34, 88, 66, 5);
+      drawRoundRect(ctx, tx - 44, ty - 34, 88, 66, 5);
       ctx.fill();
       ctx.strokeStyle = '#141413';
       ctx.lineWidth = 2;
@@ -552,7 +560,7 @@ function HighwayCabCanvas() {
       ctx.font = '700 5.5px "IBM Plex Mono", monospace';
       ctx.fillText('AP39TA5699', tx, ty + 26.5);
 
-      if (!reduceMotion) {
+      if (!paused) {
         tick += 1;
         rafId = requestAnimationFrame(render);
       }
@@ -560,7 +568,7 @@ function HighwayCabCanvas() {
 
     render();
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [paused]);
 
   return (
     <div className="relative rounded-xl overflow-hidden aspect-[16/10] bg-[#E6E1D5]">
@@ -577,7 +585,7 @@ function HighwayCabCanvas() {
 }
 
 /* ---------- SCENE 4: Rotating 3D Governance & Network Vault Sphere (Admin Portal) ---------- */
-function AdminVaultCanvas() {
+function AdminVaultCanvas({ paused = false }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -586,13 +594,12 @@ function AdminVaultCanvas() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const W = 640;
     const H = 400;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Generate 3D points on Fibonacci sphere representing depots + verified fleet nodes
     const nodes = [];
@@ -719,8 +726,7 @@ function AdminVaultCanvas() {
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.strokeStyle = '#D4D0C5';
       ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(cx - 56, cy - 16, 112, 32, 6);
+      drawRoundRect(ctx, cx - 56, cy - 16, 112, 32, 6);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#141413';
@@ -728,15 +734,15 @@ function AdminVaultCanvas() {
       ctx.textAlign = 'center';
       ctx.fillText('RBAC · VERIFIED', cx, cy + 4);
 
-      if (!reduceMotion) {
-        angle += 0.008;
+      if (!paused) {
+        angle += 0.013;
         rafId = requestAnimationFrame(render);
       }
     };
 
     render();
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [paused]);
 
   return (
     <div className="relative rounded-xl overflow-hidden aspect-[16/10] bg-[#EFECE5]">
@@ -755,7 +761,8 @@ function AdminVaultCanvas() {
 export default function AnimatedFleetHero({ variant = 'customer' }) {
   const copy = COPY_BY_VARIANT[variant] || COPY_BY_VARIANT.customer;
   const stageRef = useRef(null);
-  const [tilt, setTilt] = useState({ rx: 7, ry: -6, active: false });
+  const [tilt, setTilt] = useState({ rx: 6, ry: -5, active: false });
+  const [paused, setPaused] = useState(false);
 
   const handleMouseMove = (e) => {
     const el = stageRef.current;
@@ -763,11 +770,11 @@ export default function AnimatedFleetHero({ variant = 'customer' }) {
     const rect = el.getBoundingClientRect();
     const px = (e.clientX - rect.left) / rect.width - 0.5;
     const py = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({ rx: 6 - py * 12, ry: -5 + px * 14, active: true });
+    setTilt({ rx: 6 - py * 14, ry: -5 + px * 16, active: true });
   };
 
   const handleMouseLeave = () => {
-    setTilt({ rx: 7, ry: -6, active: false });
+    setTilt({ rx: 6, ry: -5, active: false });
   };
 
   return (
@@ -775,7 +782,7 @@ export default function AnimatedFleetHero({ variant = 'customer' }) {
       ref={stageRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className="hidden lg:flex flex-1 flex-col justify-between p-10 xl:p-12 hero-grid-surface border-l border-[#DFDBD2] relative overflow-hidden select-none"
+      className="flex flex-1 flex-col justify-between p-6 sm:p-8 lg:p-10 xl:p-12 hero-grid-surface border-t lg:border-t-0 lg:border-l border-[#DFDBD2] relative overflow-hidden select-none min-h-[380px]"
     >
       <div
         className="pointer-events-none absolute inset-0"
@@ -790,12 +797,21 @@ export default function AnimatedFleetHero({ variant = 'customer' }) {
       />
 
       {/* Top status bar */}
-      <div className="relative z-10 flex items-center justify-between gap-4">
+      <div className="relative z-10 flex items-center justify-between gap-3 flex-wrap">
         <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/85 backdrop-blur border border-[#D4D0C5] text-[10.5px] font-mono uppercase tracking-[0.1em] text-[#4F4D47] shadow-sm">
-          <span className={`w-2 h-2 rounded-full animate-pulse ${variant === 'manager' ? 'bg-[#C2410C]' : 'bg-[#15803D]'}`} />
+          <span className={`w-2 h-2 rounded-full ${paused ? 'bg-[#8A877F]' : variant === 'manager' ? 'bg-[#C2410C] animate-pulse' : 'bg-[#15803D] animate-pulse'}`} />
           {copy.eyebrow}
         </div>
-        <div className="font-mono text-[10.5px] text-[#6E6B63]">{copy.coords}</div>
+        <div className="flex items-center gap-2.5">
+          <div className="font-mono text-[10.5px] text-[#6E6B63] hidden sm:block">{copy.coords}</div>
+          <button
+            type="button"
+            onClick={() => setPaused((p) => !p)}
+            className="px-2 py-0.5 rounded bg-white/85 border border-[#D4D0C5] text-[10px] font-mono font-semibold text-[#4F4D47] hover:text-[#141413] hover:bg-white transition-colors"
+          >
+            {paused ? 'PLAY' : 'PAUSE'}
+          </button>
+        </div>
       </div>
 
       {/* Headline + Interactive 3D Stage */}
@@ -810,13 +826,19 @@ export default function AnimatedFleetHero({ variant = 'customer' }) {
 
         <div className="relative py-2" style={{ perspective: '1200px' }}>
           <div
-            className="relative stage-3d-preserve rounded-xl border border-[#CFCAC0] bg-[#ECEAE3] shadow-[0_28px_60px_-20px_rgba(20,20,19,0.28),0_10px_24px_-12px_rgba(20,20,19,0.16)]"
-            style={{
-              transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-              transition: tilt.active
-                ? 'transform 120ms ease-out'
-                : 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
+            className={`relative stage-3d-preserve rounded-xl border border-[#CFCAC0] bg-[#ECEAE3] shadow-[0_28px_60px_-20px_rgba(20,20,19,0.28),0_10px_24px_-12px_rgba(20,20,19,0.16)] ${
+              !tilt.active && !paused ? 'hero-stage-idle' : ''
+            }`}
+            style={
+              tilt.active || paused
+                ? {
+                    transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                    transition: tilt.active
+                      ? 'transform 120ms ease-out'
+                      : 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }
+                : undefined
+            }
           >
             <div
               className="pointer-events-none absolute -inset-x-0 -bottom-2 h-3 rounded-b-xl bg-[#D8D3C8] border-x border-b border-[#C6C0B4]"
@@ -824,11 +846,11 @@ export default function AnimatedFleetHero({ variant = 'customer' }) {
             />
 
             {variant === 'driver' ? (
-              <HighwayCabCanvas />
+              <HighwayCabCanvas paused={paused} />
             ) : variant === 'admin' ? (
-              <AdminVaultCanvas />
+              <AdminVaultCanvas paused={paused} />
             ) : (
-              <CorridorMapCanvas showRecovery={variant === 'manager'} />
+              <CorridorMapCanvas showRecovery={variant === 'manager'} paused={paused} />
             )}
 
             {/* Floating 3D Telemetry Card A */}

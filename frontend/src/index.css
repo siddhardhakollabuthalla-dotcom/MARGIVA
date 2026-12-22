@@ -223,23 +223,21 @@ body {
   animation: progress-shimmer 3.2s linear infinite;
 }
 
-.stage-3d-preserve {
-  transform-style: preserve-3d;
+@keyframes stage-idle-3d {
+  0%, 100% {
+    transform: perspective(1200px) rotateX(6deg) rotateY(-5deg);
+  }
+  50% {
+    transform: perspective(1200px) rotateX(2.5deg) rotateY(4.5deg);
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hero-grid-surface,
-  .route-flow,
-  .route-flow-slow,
-  .hero-float-a,
-  .hero-float-b,
-  .hero-radar,
-  .hero-scanline,
-  .auth-card-3d,
-  .hero-bar-shimmer,
-  .emergency-marker {
-    animation: none !important;
-  }
+.hero-stage-idle {
+  animation: stage-idle-3d 8.5s ease-in-out infinite;
+}
+
+.stage-3d-preserve {
+  transform-style: preserve-3d;
 }
 
 @layer components {
