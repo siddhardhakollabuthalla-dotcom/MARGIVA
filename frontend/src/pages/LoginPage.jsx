@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, MailCheck, ShieldAlert } from 'lucide-react';
 import { api } from '../api/client';
+import AnimatedFleetHero from '../components/AnimatedFleetHero';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -139,13 +140,48 @@ export default function LoginPage({ onSwitchPortal }) {
   return (
     <div className="min-h-screen bg-[#F6F5F1] flex flex-col lg:flex-row">
       {/* Left: Pure white auth form */}
-      <div className="lg:w-[460px] xl:w-[500px] bg-white border-r border-[#E2DFD7] flex flex-col justify-between p-8 lg:p-10 overflow-y-auto">
-        <div className="flex items-center gap-2.5">
-          <div className="relative w-8 h-8 rounded-[4px] bg-[#141413] text-[#F6F5F1] flex items-center justify-center font-bold text-sm tracking-tighter">
-            M
-            <span className="absolute -top-[1px] -right-[1px] w-2 h-2 bg-[#C2410C] rounded-tr-[4px]" />
+      <div className="lg:w-[460px] xl:w-[500px] bg-white border-r border-[#E2DFD7] flex flex-col justify-between p-7 sm:p-9 lg:p-10 overflow-y-auto auth-card-3d">
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="relative w-8 h-8 rounded-[4px] bg-[#141413] text-[#F6F5F1] flex items-center justify-center font-bold text-sm tracking-tighter">
+                M
+                <span className="absolute -top-[1px] -right-[1px] w-2 h-2 bg-[#C2410C] rounded-tr-[4px]" />
+              </div>
+              <div className="leading-none">
+                <div className="text-[14px] font-extrabold tracking-[0.07em] text-[#141413]">MARGVIA</div>
+                <div className="text-[10px] text-[#6E6B63] mt-0.5 font-medium">Driver &amp; Admin access</div>
+              </div>
+            </div>
+            <span className="text-[10px] font-mono uppercase tracking-[0.08em] px-2 py-0.5 rounded bg-[#EFECE5] text-[#141413] font-semibold">
+              Staff
+            </span>
           </div>
-          <span className="text-[14px] font-extrabold tracking-[0.07em] text-[#141413]">MARGVIA</span>
+
+          {onSwitchPortal && (
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#EFECE5] border border-[#DFDBD2] text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => onSwitchPortal('customer')}
+                className="py-1.5 rounded-[4px] text-[#5D5B55] hover:text-[#141413] transition-colors"
+              >
+                Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchPortal('manager')}
+                className="py-1.5 rounded-[4px] text-[#5D5B55] hover:text-[#141413] transition-colors"
+              >
+                Manager
+              </button>
+              <button
+                type="button"
+                className="py-1.5 rounded-[4px] bg-white text-[#141413] shadow-[0_1px_2px_rgba(20,20,19,0.08)]"
+              >
+                Driver / Admin
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="my-8 lg:my-6">
@@ -449,59 +485,8 @@ export default function LoginPage({ onSwitchPortal }) {
         </div>
       </div>
 
-      {/* Right: Quiet architectural corridor schematic */}
-      <div className="hidden lg:flex flex-1 flex-col justify-between p-12 bg-[#EFECE5] relative overflow-hidden">
-        <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#6E6B63]">
-          Andhra Pradesh Freight Corridor — NH-16
-        </div>
-
-        <svg viewBox="0 0 640 360" className="w-full max-w-2xl mx-auto opacity-95" xmlns="http://www.w3.org/2000/svg">
-          {[60, 120, 180, 240, 300].map((y) => (
-            <line key={`h-${y}`} x1="0" y1={y} x2="640" y2={y} stroke="#DCD7CC" strokeWidth="1" />
-          ))}
-          {[80, 160, 240, 320, 400, 480, 560].map((x) => (
-            <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="360" stroke="#DCD7CC" strokeWidth="1" />
-          ))}
-          <polyline points="110,275 295,180 520,92" fill="none" stroke="#141413" strokeWidth="2.5" />
-          <polyline points="295,180 215,96" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="5,5" />
-          <polyline points="295,180 410,255" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="5,5" />
-          <polyline points="110,275 225,292" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="4,4" />
-          <polyline points="520,92 565,165" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="4,4" />
-          {[[215,96],[410,255],[225,292],[565,165],[175,235],[360,150],[460,130],[250,210]].map(([cx, cy], i) => (
-            <circle key={i} cx={cx} cy={cy} r="4.5" fill="#EFECE5" stroke="#5D5B55" strokeWidth="1.8" />
-          ))}
-          <circle cx="242" cy="208" r="14" fill="none" stroke="#C2410C" strokeWidth="1.5" strokeDasharray="3,3" />
-          <rect x="236" y="202" width="12" height="12" rx="2" fill="#C2410C" />
-          <text x="256" y="230" fontSize="10" fontFamily="IBM Plex Mono, monospace" fill="#9A3412" fontWeight="600">
-            AP39TA5699 · RECOVERY
-          </text>
-          {[
-            { x: 110, y: 275, label: 'DEP-GNT', sub: '16.3067°N 80.4365°E' },
-            { x: 295, y: 180, label: 'DEP-VJA', sub: '16.5062°N 80.6480°E' },
-            { x: 520, y: 92, label: 'DEP-ELR', sub: '16.7107°N 81.0952°E' },
-          ].map((d) => (
-            <g key={d.label}>
-              <rect x={d.x - 8} y={d.y - 8} width="16" height="16" rx="2" fill="#141413" stroke="#FFFFFF" strokeWidth="2" />
-              <text x={d.x} y={d.y - 16} fontSize="11" fontFamily="IBM Plex Mono, monospace" fontWeight="600" fill="#141413" textAnchor="middle">
-                {d.label}
-              </text>
-              <text x={d.x} y={d.y + 24} fontSize="9.5" fontFamily="IBM Plex Mono, monospace" fill="#6E6B63" textAnchor="middle">
-                {d.sub}
-              </text>
-            </g>
-          ))}
-        </svg>
-
-        <div className="flex items-end justify-between border-t border-[#D4D0C5] pt-4 text-[11.5px] text-[#5D5B55]">
-          <div>
-            <div className="font-semibold text-[#141413]">Role-Approved Multi-Depot Dispatch</div>
-            <div className="text-[#6E6B63] mt-0.5">Customers get instant access; Driver &amp; Depot roles require Admin approval.</div>
-          </div>
-          <div className="font-mono text-[10.5px] text-[#6E6B63] whitespace-nowrap">
-            3 DEPOTS · 10 TRUCKS · 20 STOPS
-          </div>
-        </div>
-      </div>
+      {/* Right: Animated 3D South India Fleet Corridor Map */}
+      <AnimatedFleetHero variant="staff" />
     </div>
   );
 }

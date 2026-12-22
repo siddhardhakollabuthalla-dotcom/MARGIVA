@@ -83,6 +83,165 @@ body {
   border-radius: 4px;
 }
 
+/* 3D Animated Fleet Map Hero & Motion Effects */
+@keyframes route-dash-flow {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes radar-ping {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes float-3d-a {
+  0%, 100% {
+    transform: translateZ(46px) translateY(0px);
+  }
+  50% {
+    transform: translateZ(46px) translateY(-8px);
+  }
+}
+
+@keyframes float-3d-b {
+  0%, 100% {
+    transform: translateZ(34px) translateY(0px);
+  }
+  50% {
+    transform: translateZ(34px) translateY(7px);
+  }
+}
+
+@keyframes hero-grid-drift {
+  0% {
+    background-position: 0 0, 0 0;
+  }
+  100% {
+    background-position: 48px 48px, 48px 48px;
+  }
+}
+
+@keyframes scanline-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.45;
+  }
+  85% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(420%);
+    opacity: 0;
+  }
+}
+
+@keyframes card-enter-3d {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) translateY(16px) rotateX(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) translateY(0px) rotateX(0deg);
+  }
+}
+
+@keyframes progress-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.hero-grid-surface {
+  background-color: #EFECE5;
+  background-image:
+    linear-gradient(to right, rgba(20, 20, 19, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 20, 19, 0.055) 1px, transparent 1px);
+  background-size: 48px 48px;
+  animation: hero-grid-drift 18s linear infinite;
+}
+
+.route-flow {
+  stroke-dasharray: 8 8;
+  animation: route-dash-flow 2.4s linear infinite;
+}
+
+.route-flow-slow {
+  stroke-dasharray: 6 10;
+  animation: route-dash-flow 3.8s linear infinite;
+}
+
+.hero-float-a {
+  animation: float-3d-a 5.6s ease-in-out infinite;
+}
+
+.hero-float-b {
+  animation: float-3d-b 6.4s ease-in-out infinite;
+}
+
+.hero-radar {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: radar-ping 2.6s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+}
+
+.hero-scanline {
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(194, 65, 12, 0.09) 45%,
+    rgba(15, 118, 110, 0.14) 50%,
+    transparent
+  );
+  animation: scanline-sweep 7.5s ease-in-out infinite;
+}
+
+.auth-card-3d {
+  animation: card-enter-3d 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-bar-shimmer {
+  background: linear-gradient(90deg, #141413 0%, #C2410C 45%, #0F766E 70%, #141413 100%);
+  background-size: 200% 100%;
+  animation: progress-shimmer 3.2s linear infinite;
+}
+
+.stage-3d-preserve {
+  transform-style: preserve-3d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-grid-surface,
+  .route-flow,
+  .route-flow-slow,
+  .hero-float-a,
+  .hero-float-b,
+  .hero-radar,
+  .hero-scanline,
+  .auth-card-3d,
+  .hero-bar-shimmer,
+  .emergency-marker {
+    animation: none !important;
+  }
+}
+
 @layer components {
   .card {
     @apply bg-white border border-[#E2DFD7] rounded-md;

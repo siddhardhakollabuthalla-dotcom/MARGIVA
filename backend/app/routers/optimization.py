@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -36,7 +38,7 @@ from ..models import (
     VehicleAssignment,
 )
 from ..schemas import OptimizationRequest
-from ..services.fleet_service import gen_code, recompute_vehicle_cargo_weight
+from ..services.fleet_service import UNDELIVERED_CARGO_STATUSES, gen_code, recompute_vehicle_cargo_weight
 from ..ws_manager import ws_manager
 
 router = APIRouter(prefix="/api/optimization", tags=["Optimization"])
@@ -109,13 +111,34 @@ async def run_optimization(
         .all()
     )
     approved_depot_ids = {d.id for d in depots}
-    vehicles = db.query(Vehicle).all()
+    vehicles = db.query(Vehicle).options(selectinload(Vehicle.documents)).all()
+    vehicles_by_id = {v.id: v for v in vehicles}
     statuses = ["Pending", "Assigned"] if payload.include_assigned_orders else ["Pending"]
-    orders = db.query(Order).filter(Order.status.in_(statuses)).all()
+    orders = (
+        db.query(Order)
+        .options(joinedload(Order.customer), joinedload(Order.goods))
+        .filter(Order.status.in_(statuses))
+        .all()
+    )
 
+    # Reconcile actual undelivered cargo per vehicle so stale CSV current_cargo_tons
+    # never causes chk_vehicle_capacity violations when committing new assignments.
+    actual_cargo_rows = (
+        db.query(Cargo.assigned_vehicle_id, func.coalesce(func.sum(Cargo.weight_tons), 0.0))
+        .filter(
+            Cargo.assigned_vehicle_id.isnot(None),
+            Cargo.delivery_status.in_(UNDELIVERED_CARGO_STATUSES),
+        )
+        .group_by(Cargo.assigned_vehicle_id)
+        .all()
+    )
+    actual_cargo_by_vehicle = {int(vid): round(float(total or 0.0), 3) for vid, total in actual_cargo_rows}
+
+    inv_rows = db.query(Inventory).all()
+    inv_obj_map = {(i.depot_id, i.goods_id): i for i in inv_rows}
     inv_map = {
         (i.depot_id, i.goods_id): float(i.quantity_tons - i.reserved_tons)
-        for i in db.query(Inventory).all()
+        for i in inv_rows
         if i.depot_id in approved_depot_ids
     }
 
@@ -140,28 +163,36 @@ async def run_optimization(
             for doc in (veh.documents or [])
         )
 
-    vehicles_data = [
-        {
-            "id": v.id,
-            "registration_number": v.registration_number,
-            "vehicle_type": v.vehicle_type,
-            "max_capacity_tons": v.max_capacity_tons,
-            "current_cargo_tons": v.current_cargo_tons,
-            "fuel_efficiency_km_per_l": v.fuel_efficiency_km_per_l,
-            "assigned_depot_id": v.assigned_depot_id,
-            "status": v.status,
-            "verification_status": v.verification_status or "Verified",
-            "num_axles": v.num_axles,
-            "length_m": v.length_m,
-            "width_m": v.width_m,
-            "height_m": v.height_m,
-        }
-        for v in vehicles
-        if v.assigned_depot_id in approved_depot_ids
-        and v.status != "Pending Verification"
-        and (v.verification_status or "Verified") == "Verified"
-        and not _has_expired_mandatory(v)
-    ]
+    vehicles_data = []
+    for v in vehicles:
+        if (
+            v.assigned_depot_id not in approved_depot_ids
+            or v.status == "Pending Verification"
+            or (v.verification_status or "Verified") != "Verified"
+            or _has_expired_mandatory(v)
+        ):
+            continue
+        effective_cargo = max(float(v.current_cargo_tons), actual_cargo_by_vehicle.get(v.id, 0.0))
+        if effective_cargo >= float(v.max_capacity_tons) - 0.05:
+            # Skip vehicles already at or above capacity (avoids chk_vehicle_capacity failure)
+            continue
+        vehicles_data.append(
+            {
+                "id": v.id,
+                "registration_number": v.registration_number,
+                "vehicle_type": v.vehicle_type,
+                "max_capacity_tons": v.max_capacity_tons,
+                "current_cargo_tons": round(effective_cargo, 3),
+                "fuel_efficiency_km_per_l": v.fuel_efficiency_km_per_l,
+                "assigned_depot_id": v.assigned_depot_id,
+                "status": v.status,
+                "verification_status": v.verification_status or "Verified",
+                "num_axles": v.num_axles,
+                "length_m": v.length_m,
+                "width_m": v.width_m,
+                "height_m": v.height_m,
+            }
+        )
     orders_data = [
         {
             "order_id": o.id,
@@ -226,7 +257,7 @@ async def run_optimization(
     if payload.apply_routes and result["routes"]:
         order_by_id = {o.id: o for o in orders}
         for rdata in result["routes"]:
-            veh = db.query(Vehicle).filter(Vehicle.id == rdata["vehicle_id"]).first()
+            veh = vehicles_by_id.get(rdata["vehicle_id"])
             if not veh:
                 continue
             rt = Route(
@@ -269,9 +300,7 @@ async def run_optimization(
                     continue
                 order.assigned_depot_id = rdata["depot_id"]
                 order.status = "Assigned"
-                inv = db.query(Inventory).filter(
-                    Inventory.depot_id == rdata["depot_id"], Inventory.goods_id == order.goods_id
-                ).first()
+                inv = inv_obj_map.get((rdata["depot_id"], order.goods_id))
                 if inv:
                     inv.quantity_tons = round(max(0.0, inv.quantity_tons - order.requested_qty_tons), 2)
 
@@ -340,7 +369,14 @@ async def run_optimization(
             )
         )
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Optimization could not be applied due to a capacity or data constraint: {exc.orig}",
+        ) from exc
     response = {
         "id": opt_run.id,
         "run_code": opt_run.run_code,
