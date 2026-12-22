@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import os
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from .config import get_settings
 
 settings = get_settings()
 
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
 # Normalize legacy postgres:// URLs (used by some hosts/Supabase snippets) for SQLAlchemy 2.x
 database_url = settings.DATABASE_URL
 if database_url.startswith("postgres://"):
     database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+# Vercel serverless filesystem is read-only except /tmp
+if IS_SERVERLESS and database_url.startswith("sqlite:///./"):
+    database_url = database_url.replace("sqlite:///./", "sqlite:////tmp/", 1)
 
 connect_args = {}
 if database_url.startswith("sqlite"):
@@ -21,12 +30,14 @@ elif "supabase.co" in database_url or "supabase.com" in database_url:
     if "sslmode=" not in database_url:
         connect_args = {"sslmode": "require"}
 
-engine = create_engine(
-    database_url,
-    connect_args=connect_args,
-    pool_pre_ping=True,
-    future=True,
-)
+engine_kwargs = {"connect_args": connect_args, "future": True}
+if IS_SERVERLESS and not database_url.startswith("sqlite"):
+    # Avoid exhausting Supabase pooler connections across ephemeral serverless instances
+    engine_kwargs["poolclass"] = NullPool
+else:
+    engine_kwargs["pool_pre_ping"] = True
+
+engine = create_engine(database_url, **engine_kwargs)
 
 # Enable foreign keys in SQLite for full relational integrity
 if database_url.startswith("sqlite"):
@@ -41,7 +52,7 @@ Base = declarative_base()
 
 
 def is_postgres() -> bool:
-    return settings.DATABASE_URL.startswith("postgres")
+    return database_url.startswith("postgres")
 
 
 def get_db():

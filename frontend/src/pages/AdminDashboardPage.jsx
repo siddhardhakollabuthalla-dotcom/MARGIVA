@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Building2, Check, CheckCircle2, KeyRound, Mail, ShieldCheck, Truck, Users } from 'lucide-react';
+import { Ban, Building2, Check, CheckCircle2, Clock, KeyRound, Mail, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
 import { api } from '../api/client';
 import { LoadingState } from '../components/EmptyState';
 import Modal from '../components/Modal';
@@ -11,9 +11,10 @@ export default function AdminDashboardPage({ onNavigate }) {
   const { user: currentUser } = useAuth();
   const toast = useToast();
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('drivers');
+  const [tab, setTab] = useState('approvals');
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState('');
+  const [approvalDepot, setApprovalDepot] = useState({});
 
   // Account edit modal (driver or depot)
   const [editTarget, setEditTarget] = useState(null); // { kind: 'driver' | 'depot' | 'user', row }
@@ -23,6 +24,9 @@ export default function AdminDashboardPage({ onNavigate }) {
     try {
       const res = await api.get('/api/admin/overview');
       setData(res);
+      if ((res.pending_requests || []).length === 0 && tab === 'approvals') {
+        setTab('drivers');
+      }
     } catch (err) {
       toast.error('Failed to load admin console', err.message);
     } finally {
@@ -119,9 +123,42 @@ export default function AdminDashboardPage({ onNavigate }) {
     }
   };
 
+  const handleApproveRequest = async (req) => {
+    setBusyKey(`approve-${req.id}`);
+    try {
+      const chosenDepot = approvalDepot[req.id] || req.requested_depot_id || undefined;
+      await api.post(`/api/admin/requests/${req.id}/approve`, {
+        role: req.requested_role,
+        managed_depot_id: req.requested_role === 'Depot Manager' && chosenDepot ? Number(chosenDepot) : undefined,
+      });
+      toast.success('Access approved', `${req.email} granted ${req.requested_role} role.`);
+      await load();
+    } catch (err) {
+      toast.error('Approval failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleRejectRequest = async (req) => {
+    if (!window.confirm(`Reject ${req.requested_role} request from ${req.email}?`)) return;
+    setBusyKey(`reject-${req.id}`);
+    try {
+      await api.post(`/api/admin/requests/${req.id}/reject`, {
+        notes: 'Declined from Admin console',
+      });
+      toast.warning('Request rejected', `${req.email} was declined.`);
+      await load();
+    } catch (err) {
+      toast.error('Reject failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   if (loading || !data) return <LoadingState text="Loading admin console…" />;
 
-  const { kpis, permission_catalog, drivers, depots, users, roles } = data;
+  const { kpis, permission_catalog, pending_requests = [], drivers, depots, users, roles } = data;
   const driverPerms = permission_catalog.filter((p) => p.scope === 'driver' || p.scope === 'both');
   const depotPerms = permission_catalog.filter((p) => p.scope === 'depot' || p.scope === 'both');
 
@@ -146,12 +183,12 @@ export default function AdminDashboardPage({ onNavigate }) {
       {/* KPI ledger strip */}
       <div className="bg-white border border-[#E2DFD7] rounded-md grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-[#E2DFD7]">
         {[
+          { label: 'Pending requests', val: kpis.pending_approvals || 0, tone: (kpis.pending_approvals || 0) > 0 ? 'text-[#B45309]' : '' },
           { label: 'Total users', val: kpis.total_users },
           { label: 'Active logins', val: kpis.active_users, tone: 'text-[#15803D]' },
           { label: 'Revoked', val: kpis.revoked_users, tone: kpis.revoked_users > 0 ? 'text-[#B91C1C]' : '' },
           { label: 'Driver logins', val: `${kpis.driver_accounts} / ${kpis.total_drivers}` },
           { label: 'Depot logins', val: `${kpis.depot_accounts} / ${kpis.total_depots}` },
-          { label: 'Granted perms', val: kpis.custom_permission_grants },
         ].map((item) => (
           <div key={item.label} className="px-4 py-3.5">
             <div className="text-[11px] font-medium text-[#6E6B63]">{item.label}</div>
@@ -163,7 +200,20 @@ export default function AdminDashboardPage({ onNavigate }) {
       </div>
 
       {/* Tabs */}
-      <div className="inline-flex border border-[#D4D0C5] rounded-md bg-white p-0.5">
+      <div className="inline-flex flex-wrap border border-[#D4D0C5] rounded-md bg-white p-0.5">
+        <button
+          onClick={() => setTab('approvals')}
+          className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
+            tab === 'approvals' ? 'bg-[#141413] text-white' : 'text-[#5D5B55] hover:text-[#141413]'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" /> Approvals
+          {pending_requests.length > 0 && (
+            <span className="px-1.5 py-[1px] rounded-[3px] text-[10px] font-bold bg-[#B45309] text-white tabular-nums">
+              {pending_requests.length}
+            </span>
+          )}
+        </button>
         <button
           onClick={() => setTab('drivers')}
           className={`px-3 py-1.5 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 ${
@@ -189,6 +239,65 @@ export default function AdminDashboardPage({ onNavigate }) {
           <Users className="w-3.5 h-3.5" /> All users ({users.length})
         </button>
       </div>
+
+      {/* Pending Approvals Tab */}
+      {tab === 'approvals' && (
+        <div className="card divide-y divide-[#E2DFD7] overflow-hidden">
+          {pending_requests.length === 0 ? (
+            <div className="p-10 text-center text-xs text-[#6E6B63]">
+              No pending role approval requests right now. New <b>Driver</b>, <b>Manager (Depot)</b>, or <b>Logistics Manager</b> signups will appear here.
+            </div>
+          ) : (
+            pending_requests.map((req) => (
+              <div key={req.id} className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-[#FFFBEB]/50">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-[13.5px] text-[#141413]">{req.full_name}</span>
+                    <StatusBadge status="Pending" />
+                    <span className="text-[11px] font-mono bg-[#FEF3C7] text-[#92400E] px-2 py-0.5 rounded-[3px] font-semibold">
+                      Requested: {req.requested_role}
+                    </span>
+                  </div>
+                  <div className="text-xs text-[#5D5B55] mt-1 font-mono">{req.email}{req.phone ? ` · ${req.phone}` : ''}</div>
+                  {req.requested_role === 'Depot Manager' && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="text-[11px] text-[#6E6B63]">Assign depot:</span>
+                      <select
+                        className="input-dark py-1 text-xs w-56"
+                        value={approvalDepot[req.id] ?? req.requested_depot_id ?? ''}
+                        onChange={(e) => setApprovalDepot((prev) => ({ ...prev, [req.id]: e.target.value }))}
+                      >
+                        <option value="">Select depot…</option>
+                        {depots.map((dep) => (
+                          <option key={dep.depot_id} value={dep.depot_id}>
+                            {dep.code} — {dep.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    disabled={busyKey === `reject-${req.id}`}
+                    onClick={() => handleRejectRequest(req)}
+                    className="btn-danger py-1.5 px-3 text-[11.5px]"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Reject
+                  </button>
+                  <button
+                    disabled={busyKey === `approve-${req.id}`}
+                    onClick={() => handleApproveRequest(req)}
+                    className="btn-success py-1.5 px-3 text-[11.5px]"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Approve {req.requested_role}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {/* Driver Accounts Tab */}
       {tab === 'drivers' && (

@@ -15,13 +15,20 @@ router = APIRouter(prefix="/api/depots", tags=["Depots"])
 
 
 @router.get("")
-def list_depots(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_depots(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
+):
     depots = db.query(Depot).order_by(Depot.id.asc()).all()
     return [serialize_depot(d) for d in depots]
 
 
 @router.get("/{depot_id}")
-def get_depot(depot_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def get_depot(
+    depot_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
+):
     depot = db.query(Depot).filter(Depot.id == depot_id).first()
     if not depot:
         raise HTTPException(status_code=404, detail="Depot not found.")

@@ -22,7 +22,7 @@ def list_vehicles(
     depot_id: Optional[int] = None,
     include_cargo: bool = False,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
 ):
     q = db.query(Vehicle)
     if status_filter:
@@ -34,7 +34,11 @@ def list_vehicles(
 
 
 @router.get("/{vehicle_id}")
-def get_vehicle(vehicle_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def get_vehicle(
+    vehicle_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
+):
     v = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
     if not v:
         raise HTTPException(status_code=404, detail="Vehicle not found.")
@@ -42,7 +46,11 @@ def get_vehicle(vehicle_id: int, db: Session = Depends(get_db), _: User = Depend
 
 
 @router.get("/{vehicle_id}/cargo")
-def get_vehicle_cargo(vehicle_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def get_vehicle_cargo(
+    vehicle_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
+):
     v = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
     if not v:
         raise HTTPException(status_code=404, detail="Vehicle not found.")

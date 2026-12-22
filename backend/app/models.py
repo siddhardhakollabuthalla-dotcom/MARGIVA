@@ -49,6 +49,10 @@ class User(Base):
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
     phone = Column(String(40))
     is_active = Column(Boolean, default=True, nullable=False)
+    approval_status = Column(String(20), default="Approved", nullable=False)
+    requested_role = Column(String(50), nullable=True)
+    requested_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
     permissions = Column(JSON, default=dict, nullable=False)
     managed_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -57,6 +61,8 @@ class User(Base):
     role = relationship("Role")
     driver_profile = relationship("Driver", back_populates="user", uselist=False)
     managed_depot = relationship("Depot", foreign_keys=[managed_depot_id])
+    requested_depot = relationship("Depot", foreign_keys=[requested_depot_id])
+    customer_profile = relationship("Customer", foreign_keys=[customer_id])
 
 
 # 3. depots

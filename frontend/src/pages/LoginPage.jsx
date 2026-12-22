@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { MailCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Clock, MailCheck, ShieldAlert } from 'lucide-react';
+import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -7,6 +8,13 @@ const DEMO_ACCOUNTS = [
   { label: 'Admin', email: 'siddhardhakollabuthalla@gmail.com', pwd: '', role: 'Enter password' },
   { label: 'Manager', email: 'manager@fleetopt.local', pwd: 'manager123', role: 'Operations' },
   { label: 'Driver', email: 'driver@fleetopt.local', pwd: 'driver123', role: 'Mobile view' },
+];
+
+const SIGNUP_ROLES = [
+  { value: 'Customer', label: 'User (Customer)', requiresApproval: false, hint: 'Instant access to place orders & track deliveries.' },
+  { value: 'Driver', label: 'Driver', requiresApproval: true, hint: 'Requires Administrator approval before sign-in.' },
+  { value: 'Depot Manager', label: 'Manager (Depot)', requiresApproval: true, hint: 'Requires Administrator approval for depot access.' },
+  { value: 'Logistics Manager', label: 'Logistics Manager', requiresApproval: true, hint: 'Requires Administrator approval for fleet access.' },
 ];
 
 export default function LoginPage() {
@@ -18,13 +26,28 @@ export default function LoginPage() {
   const [newPassword, setNewPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [selectedRole, setSelectedRole] = useState('Customer');
+  const [businessName, setBusinessName] = useState('');
+  const [address, setAddress] = useState('');
+  const [depotId, setDepotId] = useState('');
+  const [depots, setDepots] = useState([]);
   const [confirmationEmail, setConfirmationEmail] = useState(null);
+  const [pendingInfo, setPendingInfo] = useState(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (mode === 'register' && depots.length === 0) {
+      api.get('/api/auth/depots').then(setDepots).catch(() => {});
+    }
+  }, [mode, depots.length]);
+
+  const roleMeta = SIGNUP_ROLES.find((r) => r.value === selectedRole) || SIGNUP_ROLES[0];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setConfirmationEmail(null);
+    setPendingInfo(null);
     try {
       if (passwordRecovery) {
         await updatePassword(newPassword);
@@ -33,12 +56,28 @@ export default function LoginPage() {
         await login(email, password);
         toast.success('Signed in', 'Welcome to MARGVIA.');
       } else if (mode === 'register') {
-        const res = await register({ email, password, full_name: fullName, phone });
-        if (res?.needsEmailConfirmation) {
-          setConfirmationEmail(res.email);
+        const res = await register({
+          email,
+          password,
+          full_name: fullName,
+          phone,
+          role: selectedRole,
+          business_name: selectedRole === 'Customer' ? businessName : undefined,
+          address: selectedRole === 'Customer' ? address : undefined,
+          requested_depot_id: selectedRole === 'Depot Manager' ? depotId : undefined,
+        });
+        if (res?.pendingApproval) {
+          setPendingInfo(res);
+          toast.info('Approval requested', 'Waiting for Administrator approval.');
+        } else if (res?.needsEmailConfirmation) {
+          setConfirmationEmail({
+            email: res.email,
+            needsApproval: res.needsApproval,
+            requestedRole: res.requestedRole,
+          });
           toast.info('Verify email', 'Check your inbox to activate your account.');
         } else {
-          toast.success('Account created', 'Driver access granted.');
+          toast.success('Account created', 'Customer access granted.');
         }
       } else if (mode === 'forgot') {
         await resetPassword(email);
@@ -46,7 +85,7 @@ export default function LoginPage() {
         setMode('login');
       }
     } catch (err) {
-      toast.error('Sign in failed', err.message);
+      toast.error('Access notice', err.message);
     } finally {
       setBusy(false);
     }
@@ -73,7 +112,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-[#F6F5F1] flex flex-col lg:flex-row">
       {/* Left: Pure white auth form */}
-      <div className="lg:w-[460px] xl:w-[500px] bg-white border-r border-[#E2DFD7] flex flex-col justify-between p-8 lg:p-12">
+      <div className="lg:w-[460px] xl:w-[500px] bg-white border-r border-[#E2DFD7] flex flex-col justify-between p-8 lg:p-10 overflow-y-auto">
         <div className="flex items-center gap-2.5">
           <div className="relative w-8 h-8 rounded-[4px] bg-[#141413] text-[#F6F5F1] flex items-center justify-center font-bold text-sm tracking-tighter">
             M
@@ -82,35 +121,69 @@ export default function LoginPage() {
           <span className="text-[14px] font-extrabold tracking-[0.07em] text-[#141413]">MARGVIA</span>
         </div>
 
-        <div className="my-10 lg:my-0">
+        <div className="my-8 lg:my-6">
           <h1 className="text-[22px] font-bold text-[#141413] tracking-[-0.025em]">
             {passwordRecovery
               ? 'Set a new password'
               : mode === 'register'
-              ? 'Create driver account'
+              ? 'Create account'
               : mode === 'forgot'
               ? 'Reset password'
               : 'Sign in to dispatch'}
           </h1>
           <p className="text-[12.5px] text-[#6E6B63] mt-1">
-            {supabaseEnabled ? 'Supabase Auth protected workspace.' : 'Local workspace access.'}
+            {mode === 'register'
+              ? 'Users (Customers) get instant access. All other roles need Admin approval.'
+              : supabaseEnabled
+              ? 'Supabase Auth protected workspace.'
+              : 'Local workspace access.'}
           </p>
 
-          {confirmationEmail ? (
+          {pendingInfo ? (
+            <div className="mt-6 p-4 border border-[#FDE68A] bg-[#FFFBEB] rounded-md space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#92400E]">
+                <Clock className="w-4 h-4" /> Pending Administrator approval
+              </div>
+              <p className="text-xs text-[#78350F] leading-relaxed">
+                Your request for <b>{pendingInfo.requestedRole}</b> access (<b>{pendingInfo.email}</b>) has been
+                submitted. You will be able to sign in once the Administrator approves it.
+              </p>
+              <button
+                onClick={() => {
+                  setPendingInfo(null);
+                  setMode('login');
+                }}
+                className="btn-primary mt-1"
+              >
+                Back to sign in
+              </button>
+            </div>
+          ) : confirmationEmail ? (
             <div className="mt-6 p-4 border border-[#BBF7D0] bg-[#F0FDF4] rounded-md space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#166534]">
                 <MailCheck className="w-4 h-4" /> Confirmation email sent
               </div>
               <p className="text-xs text-[#15803D] leading-relaxed">
-                Open the link sent to <b>{confirmationEmail}</b>, then return here to sign in.
+                Open the link sent to <b>{confirmationEmail.email || confirmationEmail}</b>, then return here to sign in.
+                {confirmationEmail.needsApproval && (
+                  <>
+                    {' '}Your <b>{confirmationEmail.requestedRole}</b> request will also require Administrator approval before access is granted.
+                  </>
+                )}
               </p>
-              <button onClick={() => { setConfirmationEmail(null); setMode('login'); }} className="btn-primary mt-1">
+              <button
+                onClick={() => {
+                  setConfirmationEmail(null);
+                  setMode('login');
+                }}
+                className="btn-primary mt-1"
+              >
                 Back to sign in
               </button>
             </div>
           ) : (
             <>
-              <form onSubmit={handleSubmit} className="space-y-3.5 mt-6">
+              <form onSubmit={handleSubmit} className="space-y-3 mt-5">
                 {passwordRecovery ? (
                   <div>
                     <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">New password</label>
@@ -128,19 +201,83 @@ export default function LoginPage() {
                     {mode === 'register' && (
                       <>
                         <div>
+                          <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Account type</label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {SIGNUP_ROLES.map((r) => (
+                              <button
+                                key={r.value}
+                                type="button"
+                                onClick={() => setSelectedRole(r.value)}
+                                className={`px-2.5 py-2 rounded-[4px] border text-left transition-colors ${
+                                  selectedRole === r.value
+                                    ? 'border-[#141413] bg-[#FAF9F6] text-[#141413]'
+                                    : 'border-[#E2DFD7] bg-white text-[#5D5B55] hover:border-[#CBC6BA]'
+                                }`}
+                              >
+                                <div className="text-[11.5px] font-semibold leading-tight">{r.label}</div>
+                                <div className={`text-[9.5px] mt-0.5 font-mono ${r.requiresApproval ? 'text-[#B45309]' : 'text-[#15803D]'}`}>
+                                  {r.requiresApproval ? 'Needs approval' : 'Instant access'}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                          {roleMeta.requiresApproval && (
+                            <div className="mt-2 p-2.5 rounded border border-[#FDE68A] bg-[#FFFBEB] text-[11px] text-[#78350F] flex items-start gap-2">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#B45309]" />
+                              <span>
+                                <b>{roleMeta.label}</b> accounts are locked until approved by the Administrator.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
                           <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Full name</label>
                           <input required value={fullName} onChange={(e) => setFullName(e.target.value)} className="input-dark" />
                         </div>
-                        <div>
-                          <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Phone</label>
-                          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91-98480-00000" className="input-dark" />
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Phone</label>
+                            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91-98480-00000" className="input-dark" />
+                          </div>
+                          {selectedRole === 'Customer' && (
+                            <div>
+                              <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Business (opt.)</label>
+                              <input value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="Company name" className="input-dark" />
+                            </div>
+                          )}
+                          {selectedRole === 'Depot Manager' && (
+                            <div>
+                              <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Requested depot</label>
+                              <select
+                                value={depotId}
+                                onChange={(e) => setDepotId(e.target.value)}
+                                className="input-dark text-xs py-2"
+                              >
+                                <option value="">Select depot…</option>
+                                {depots.map((d) => (
+                                  <option key={d.id} value={d.id}>{d.code} — {d.name}</option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
+
+                        {selectedRole === 'Customer' && (
+                          <div>
+                            <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Delivery address (opt.)</label>
+                            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city" className="input-dark" />
+                          </div>
+                        )}
                       </>
                     )}
+
                     <div>
-                      <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Work email</label>
+                      <label className="text-[11.5px] font-medium text-[#4F4D47] block mb-1">Email address</label>
                       <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input-dark" />
                     </div>
+
                     {mode !== 'forgot' && (
                       <div>
                         <div className="flex items-center justify-between mb-1">
@@ -154,11 +291,6 @@ export default function LoginPage() {
                         <input required minLength={6} type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="input-dark" />
                       </div>
                     )}
-                    {mode === 'register' && (
-                      <p className="text-[11px] text-[#6E6B63]">
-                        Self-registered accounts default to <b>Driver</b> access until updated by an administrator.
-                      </p>
-                    )}
                   </>
                 )}
 
@@ -168,7 +300,9 @@ export default function LoginPage() {
                     : passwordRecovery
                     ? 'Save new password'
                     : mode === 'register'
-                    ? 'Create account'
+                    ? roleMeta.requiresApproval
+                      ? `Request ${roleMeta.label} access`
+                      : 'Create Customer account'
                     : mode === 'forgot'
                     ? 'Send reset link'
                     : 'Continue'}
@@ -186,7 +320,7 @@ export default function LoginPage() {
               )}
 
               {mode === 'login' && !passwordRecovery && (
-                <div className="mt-7 pt-5 border-t border-[#E2DFD7]">
+                <div className="mt-6 pt-5 border-t border-[#E2DFD7]">
                   <div className="text-[10.5px] uppercase tracking-[0.07em] font-semibold text-[#8A877F] mb-2">
                     Demo credentials
                   </div>
@@ -222,34 +356,25 @@ export default function LoginPage() {
         </div>
 
         <svg viewBox="0 0 640 360" className="w-full max-w-2xl mx-auto opacity-95" xmlns="http://www.w3.org/2000/svg">
-          {/* Subtle survey grid */}
           {[60, 120, 180, 240, 300].map((y) => (
             <line key={`h-${y}`} x1="0" y1={y} x2="640" y2={y} stroke="#DCD7CC" strokeWidth="1" />
           ))}
           {[80, 160, 240, 320, 400, 480, 560].map((x) => (
             <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="360" stroke="#DCD7CC" strokeWidth="1" />
           ))}
-
-          {/* Corridor spines */}
           <polyline points="110,275 295,180 520,92" fill="none" stroke="#141413" strokeWidth="2.5" />
           <polyline points="295,180 215,96" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="5,5" />
           <polyline points="295,180 410,255" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="5,5" />
           <polyline points="110,275 225,292" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="4,4" />
           <polyline points="520,92 565,165" fill="none" stroke="#8A877F" strokeWidth="1.5" strokeDasharray="4,4" />
-
-          {/* Secondary customer nodes */}
           {[[215,96],[410,255],[225,292],[565,165],[175,235],[360,150],[460,130],[250,210]].map(([cx, cy], i) => (
             <circle key={i} cx={cx} cy={cy} r="4.5" fill="#EFECE5" stroke="#5D5B55" strokeWidth="1.8" />
           ))}
-
-          {/* Breakdown marker callout */}
           <circle cx="242" cy="208" r="14" fill="none" stroke="#C2410C" strokeWidth="1.5" strokeDasharray="3,3" />
           <rect x="236" y="202" width="12" height="12" rx="2" fill="#C2410C" />
           <text x="256" y="230" fontSize="10" fontFamily="IBM Plex Mono, monospace" fill="#9A3412" fontWeight="600">
             AP39TA5699 · RECOVERY
           </text>
-
-          {/* 3 Depot Squares */}
           {[
             { x: 110, y: 275, label: 'DEP-GNT', sub: '16.3067°N 80.4365°E' },
             { x: 295, y: 180, label: 'DEP-VJA', sub: '16.5062°N 80.6480°E' },
@@ -269,8 +394,8 @@ export default function LoginPage() {
 
         <div className="flex items-end justify-between border-t border-[#D4D0C5] pt-4 text-[11.5px] text-[#5D5B55]">
           <div>
-            <div className="font-semibold text-[#141413]">Multi-Depot Routing &amp; Breakdown Recovery</div>
-            <div className="text-[#6E6B63] mt-0.5">Capacity checks, cargo redistribution, and live reassignment across 3 depots.</div>
+            <div className="font-semibold text-[#141413]">Role-Approved Multi-Depot Dispatch</div>
+            <div className="text-[#6E6B63] mt-0.5">Customers get instant access; Driver &amp; Depot roles require Admin approval.</div>
           </div>
           <div className="font-mono text-[10.5px] text-[#6E6B63] whitespace-nowrap">
             3 DEPOTS · 10 TRUCKS · 20 STOPS

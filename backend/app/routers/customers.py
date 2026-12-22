@@ -44,7 +44,13 @@ def _serialize_customer(db: Session, c: Customer) -> dict:
 
 
 @router.get("")
-def list_customers(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_customers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_name = current_user.role.name if current_user.role else "Customer"
+    if role_name == "Customer":
+        if not current_user.customer_id:
+            return []
+        c = db.query(Customer).filter(Customer.id == current_user.customer_id).first()
+        return [_serialize_customer(db, c)] if c else []
     customers = db.query(Customer).order_by(Customer.id.asc()).all()
     return [_serialize_customer(db, c) for c in customers]
 
@@ -85,19 +91,29 @@ def update_customer(
 def create_order(
     payload: OrderCreate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("Administrator", "Logistics Manager")),
+    current_user: User = Depends(get_current_user),
 ):
-    if not db.query(Customer).filter(Customer.id == payload.customer_id).first():
+    role_name = current_user.role.name if current_user.role else "Customer"
+    if role_name == "Customer":
+        if not current_user.customer_id:
+            raise HTTPException(status_code=400, detail="No customer profile linked to your account.")
+        target_customer_id = current_user.customer_id
+    elif role_name in {"Administrator", "Logistics Manager", "Depot Manager"}:
+        target_customer_id = payload.customer_id
+    else:
+        raise HTTPException(status_code=403, detail="Drivers cannot create customer orders.")
+
+    if not db.query(Customer).filter(Customer.id == target_customer_id).first():
         raise HTTPException(status_code=404, detail="Customer not found.")
     if not db.query(Goods).filter(Goods.id == payload.goods_id).first():
         raise HTTPException(status_code=404, detail="Goods item not found.")
     order = Order(
         order_code=gen_code("ORD"),
-        customer_id=payload.customer_id,
+        customer_id=target_customer_id,
         goods_id=payload.goods_id,
         requested_qty_tons=payload.requested_qty_tons,
         priority=payload.priority,
-        assigned_depot_id=payload.assigned_depot_id,
+        assigned_depot_id=payload.assigned_depot_id if role_name != "Customer" else None,
         status="Pending",
         notes=payload.notes,
     )
@@ -116,8 +132,14 @@ def create_order(
 
 
 @router.get("/orders/list")
-def list_orders(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    orders = db.query(Order).order_by(Order.created_at.desc()).all()
+def list_orders(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_name = current_user.role.name if current_user.role else "Customer"
+    q = db.query(Order)
+    if role_name == "Customer":
+        if not current_user.customer_id:
+            return []
+        q = q.filter(Order.customer_id == current_user.customer_id)
+    orders = q.order_by(Order.created_at.desc()).all()
     return [
         {
             "id": o.id,

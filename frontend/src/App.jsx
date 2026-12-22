@@ -8,6 +8,7 @@ import { useToast } from './context/ToastContext';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import CargoPage from './pages/CargoPage';
+import CustomerPortalPage from './pages/CustomerPortalPage';
 import CustomersPage from './pages/CustomersPage';
 import DashboardPage from './pages/DashboardPage';
 import DeliveriesPage from './pages/DeliveriesPage';
@@ -24,9 +25,11 @@ import VehiclesPage from './pages/VehiclesPage';
 const MANAGE_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager'];
 const ALL_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager', 'Driver'];
 const ADMIN_ONLY = ['Administrator'];
+const CUSTOMER_ONLY = ['Customer'];
 
 const ROUTE_ROLES = {
   admin: ADMIN_ONLY,
+  'customer-portal': CUSTOMER_ONLY,
   dashboard: MANAGE_ROLES,
   depots: MANAGE_ROLES,
   vehicles: MANAGE_ROLES,
@@ -43,7 +46,7 @@ const ROUTE_ROLES = {
 };
 
 export default function App() {
-  const { user, loading, isAdmin, isDriver, passwordRecovery } = useAuth();
+  const { user, loading, isAdmin, isDriver, isCustomer, passwordRecovery } = useAuth();
   const toast = useToast();
   const [activePage, setActivePage] = useState('dashboard');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -56,24 +59,26 @@ export default function App() {
   useEffect(() => {
     if (user && isAdmin) {
       setActivePage('admin');
+    } else if (user && isCustomer) {
+      setActivePage('customer-portal');
     } else if (user && isDriver) {
       setActivePage('driver-portal');
     } else if (user) {
       setActivePage('dashboard');
     }
-  }, [user?.id, isAdmin, isDriver]);
+  }, [user?.id, isAdmin, isDriver, isCustomer]);
 
   useEffect(() => {
-    if (!user || isDriver) return;
+    if (!user || isDriver || isCustomer) return;
     api
       .get('/api/dashboard/summary')
       .then((s) => setOpenEmergencies(s?.kpis?.open_emergencies || 0))
       .catch(() => {});
-  }, [user, isDriver, refreshKey]);
+  }, [user, isDriver, isCustomer, refreshKey]);
 
-  // Authenticated WebSocket listener for live GPS & emergency push alerts
+  // Authenticated WebSocket listener for live GPS & emergency push alerts (internal fleet roles only)
   useEffect(() => {
-    if (!user) return;
+    if (!user || isCustomer) return;
     const ws = createFleetWebSocket((msg) => {
       if (msg.event === 'location_update') {
         setLiveUpdates(msg.data);
@@ -126,6 +131,8 @@ export default function App() {
     switch (activePage) {
       case 'admin':
         return <AdminDashboardPage onNavigate={setActivePage} />;
+      case 'customer-portal':
+        return <CustomerPortalPage />;
       case 'dashboard':
         return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
       case 'depots':
@@ -168,7 +175,7 @@ export default function App() {
       >
         <ProtectedRoute
           allowedRoles={ROUTE_ROLES[activePage] || MANAGE_ROLES}
-          onFallback={() => setActivePage(isAdmin ? 'admin' : isDriver ? 'driver-portal' : 'dashboard')}
+          onFallback={() => setActivePage(isAdmin ? 'admin' : isCustomer ? 'customer-portal' : isDriver ? 'driver-portal' : 'dashboard')}
         >
           {renderPage()}
         </ProtectedRoute>

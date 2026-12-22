@@ -11,9 +11,11 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 # Ensure repository root is importable for `optimization` package
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 ROOT_DIR = Path(__file__).resolve().parents[3]
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+for _p in (str(BACKEND_DIR), str(ROOT_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from optimization.constraints import (  # noqa: E402
     DEFAULT_CARGO_COMPATIBILITY,

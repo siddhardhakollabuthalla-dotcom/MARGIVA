@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
@@ -32,24 +34,34 @@ from .simulator import gps_simulator
 from .ws_manager import ws_manager
 
 settings = get_settings()
+logger = logging.getLogger("margvia")
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+_startup_error: str | None = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _startup_error
     # Ensure schema exists & seed realistic corridor demo data on first boot
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
     try:
-        seed_database(db, force_reset=False)
-    finally:
-        db.close()
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db, force_reset=False)
+        finally:
+            db.close()
+        _startup_error = None
+    except Exception as exc:
+        _startup_error = str(exc)
+        logger.exception("Startup DB init warning: %s", exc)
 
-    if settings.GPS_SIMULATION_ENABLED:
+    if settings.GPS_SIMULATION_ENABLED and not IS_SERVERLESS:
         gps_simulator.start()
     try:
         yield
     finally:
-        await gps_simulator.stop()
+        if not IS_SERVERLESS:
+            await gps_simulator.stop()
 
 
 app = FastAPI(
@@ -65,7 +77,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=r"^https?://((localhost|127\.0\.0\.1)(:\d+)?|[a-zA-Z0-9-]+\.(ngrok-free\.app|ngrok-free\.dev|ngrok\.app|ngrok\.io|vercel\.app))$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -95,11 +107,13 @@ for router_mod in (
 @app.get("/api/health", tags=["Health"])
 def health_check():
     return {
-        "status": "ok",
+        "status": "ok" if not _startup_error else "degraded",
         "service": "MARGVIA — Smart MD-CVRP & Dynamic Fleet Recovery",
         "database_mode": "postgresql" if settings.DATABASE_URL.startswith("postgres") else "sqlite-fallback",
+        "serverless": IS_SERVERLESS,
         "gps_mode": "simulated",
         "ws_clients": ws_manager.active_count,
+        "startup_error": _startup_error,
     }
 
 
@@ -109,16 +123,34 @@ async def fleet_websocket(websocket: WebSocket, token: str = Query(default="")):
     if not token:
         await websocket.close(code=1008, reason="Missing JWT token")
         return
+    db = SessionLocal()
     try:
         payload = decode_token(token)
+        # Resolve authoritative DB user status & role (blocks Pending/Rejected/Revoked users)
+        from .models import User as DbUser
+        email = (payload.get("email") or "").strip().lower()
+        if payload.get("auth_provider") == "supabase":
+            user = db.query(DbUser).filter(DbUser.email == email).first()
+        else:
+            user = db.query(DbUser).filter(DbUser.id == int(payload.get("sub", 0))).first()
+        if not user or not user.is_active or (user.approval_status or "Approved") != "Approved":
+            await websocket.close(code=1008, reason="Account inactive or pending approval")
+            return
+        role_name = user.role.name if user.role else "Customer"
+        if role_name == "Customer":
+            await websocket.close(code=1008, reason="Internal fleet stream restricted")
+            return
+        ws_identity = {"email": user.email, "role": role_name, "user_id": user.id}
     except Exception:
         await websocket.close(code=1008, reason="Invalid or expired JWT token")
         return
+    finally:
+        db.close()
 
-    await ws_manager.connect(websocket, payload)
+    await ws_manager.connect(websocket, ws_identity)
     try:
         await websocket.send_json(
-            {"event": "connected", "data": {"user": payload.get("email"), "role": payload.get("role")}}
+            {"event": "connected", "data": {"user": ws_identity["email"], "role": ws_identity["role"]}}
         )
         while True:
             msg = await websocket.receive_text()

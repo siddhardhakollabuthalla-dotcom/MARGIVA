@@ -30,7 +30,10 @@ def _serialize_driver(d: Driver) -> dict:
 
 
 @router.get("")
-def list_drivers(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_drivers(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager")),
+):
     return [_serialize_driver(d) for d in db.query(Driver).order_by(Driver.id.asc()).all()]
 
 

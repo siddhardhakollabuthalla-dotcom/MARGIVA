@@ -10,6 +10,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  PackageCheck,
   Route,
   Search,
   Settings,
@@ -27,8 +28,15 @@ import StatusBadge from './StatusBadge';
 const ALL_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager', 'Driver'];
 const MANAGE_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager'];
 const ADMIN_ONLY = ['Administrator'];
+const CUSTOMER_ONLY = ['Customer'];
 
 export const NAV_GROUPS = [
+  {
+    label: 'Customer',
+    items: [
+      { key: 'customer-portal', label: 'My orders', icon: PackageCheck, roles: CUSTOMER_ONLY },
+    ],
+  },
   {
     label: 'Administration',
     items: [

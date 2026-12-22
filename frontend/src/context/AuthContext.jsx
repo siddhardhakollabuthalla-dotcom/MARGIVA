@@ -11,6 +11,31 @@ const DEMO_EMAILS = new Set([
   'driver@fleetopt.local',
 ]);
 
+const PENDING_REQ_KEY = 'margvia_pending_role_req';
+
+function savePendingRoleReq(req) {
+  try {
+    localStorage.setItem(PENDING_REQ_KEY, JSON.stringify(req));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function takePendingRoleReq(email) {
+  try {
+    const raw = localStorage.getItem(PENDING_REQ_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.email && parsed.email.toLowerCase() === (email || '').toLowerCase()) {
+      localStorage.removeItem(PENDING_REQ_KEY);
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [user, setUser] = useState(getStoredUser());
@@ -25,7 +50,16 @@ export function AuthProvider({ children }) {
     return () => setTokenGetter(null);
   }, []);
 
-  const syncProfileFromBackend = useCallback(async (accessToken, providerLabel) => {
+  const syncProfileFromBackend = useCallback(async (accessToken, providerLabel, emailHint = '') => {
+    if (providerLabel === 'supabase') {
+      const pending = takePendingRoleReq(emailHint);
+      if (pending) {
+        const res = await api.post('/api/auth/supabase-request', pending, accessToken);
+        if (res.status === 'pending_approval') {
+          throw new Error(res.message || 'Account pending Administrator approval.');
+        }
+      }
+    }
     const profile = await api.get('/api/auth/me', accessToken);
     setUser(profile);
     setAuthProvider(providerLabel);
@@ -58,7 +92,7 @@ export function AuthProvider({ children }) {
           sessionTokenRef.current = data.session.access_token;
           if (active) setSession(data.session);
           try {
-            await syncProfileFromBackend(data.session.access_token, 'supabase');
+            await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email);
           } catch {
             // Backend unreachable or token invalid
             await supabase.auth.signOut();
@@ -112,7 +146,7 @@ export function AuthProvider({ children }) {
           setSession(nextSession);
           // Defer async backend sync outside the synchronous auth callback
           setTimeout(() => {
-            syncProfileFromBackend(nextSession.access_token, 'supabase').catch(() => {});
+            syncProfileFromBackend(nextSession.access_token, 'supabase', nextSession.user?.email).catch(() => {});
           }, 0);
         }
       });
@@ -138,7 +172,7 @@ export function AuthProvider({ children }) {
       if (!error && data?.session?.access_token) {
         sessionTokenRef.current = data.session.access_token;
         setSession(data.session);
-        const profile = await syncProfileFromBackend(data.session.access_token, 'supabase');
+        const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
         return profile;
       }
       // If it is not one of the seeded local demo accounts, surface the real Supabase error
@@ -157,11 +191,22 @@ export function AuthProvider({ children }) {
     return localData.user;
   };
 
-  const register = async ({ email, password, full_name, phone }) => {
+  const register = async ({
+    email,
+    password,
+    full_name,
+    phone,
+    role = 'Customer',
+    business_name,
+    address,
+    requested_depot_id,
+  }) => {
     const normalized = email.trim().toLowerCase();
+    const needsApproval = role !== 'Customer';
 
     if (isSupabaseConfigured && supabase) {
-      // Security: never pass a privileged role via user_metadata; new signups default to 'Driver' server-side.
+      // Security: never pass privileged roles via user_metadata.
+      // Send role-request intent to FastAPI /api/auth/supabase-request after signup.
       const { data, error } = await supabase.auth.signUp({
         email: normalized,
         password,
@@ -172,8 +217,47 @@ export function AuthProvider({ children }) {
       if (error) throw new Error(error.message);
 
       if (!data.session) {
+        // Persist role-request intent so it is submitted right after email confirmation
+        savePendingRoleReq({
+          email: normalized,
+          requested_role: role,
+          full_name,
+          phone,
+          business_name,
+          address,
+          requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+        });
         return {
           needsEmailConfirmation: true,
+          needsApproval,
+          requestedRole: role,
+          email: normalized,
+        };
+      }
+
+      const reqRes = await api.post(
+        '/api/auth/supabase-request',
+        {
+          requested_role: role,
+          full_name,
+          phone,
+          business_name,
+          address,
+          requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
+        },
+        data.session.access_token
+      );
+
+      if (reqRes.status === 'pending_approval') {
+        await supabase.auth.signOut();
+        sessionTokenRef.current = null;
+        setSession(null);
+        setUser(null);
+        setAuthProvider(null);
+        return {
+          pendingApproval: true,
+          requestedRole: role,
+          message: reqRes.message,
           email: normalized,
         };
       }
@@ -189,7 +273,19 @@ export function AuthProvider({ children }) {
       password,
       full_name,
       phone,
+      role,
+      business_name,
+      address,
+      requested_depot_id: requested_depot_id ? Number(requested_depot_id) : null,
     });
+    if (localData.status === 'pending_approval' || !localData.access_token) {
+      return {
+        pendingApproval: true,
+        requestedRole: role,
+        message: localData.message,
+        email: normalized,
+      };
+    }
     setAuth(localData.access_token, localData.user);
     setUser(localData.user);
     setAuthProvider('local');
@@ -226,9 +322,10 @@ export function AuthProvider({ children }) {
     setAuthProvider(null);
   };
 
-  const canManage = user && ['Administrator', 'Logistics Manager'].includes(user.role);
+  const canManage = user && ['Administrator', 'Logistics Manager', 'Depot Manager'].includes(user.role);
   const isAdmin = user?.role === 'Administrator';
   const isDriver = user?.role === 'Driver';
+  const isCustomer = user?.role === 'Customer';
 
   return (
     <AuthContext.Provider
@@ -247,6 +344,7 @@ export function AuthProvider({ children }) {
         canManage,
         isAdmin,
         isDriver,
+        isCustomer,
       }}
     >
       {children}

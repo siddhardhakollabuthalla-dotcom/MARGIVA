@@ -56,7 +56,7 @@ def list_cargo(
     vehicle_id: Optional[int] = None,
     status_filter: Optional[str] = None,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
 ):
     q = db.query(Cargo)
     if vehicle_id is not None:
@@ -104,7 +104,10 @@ def create_cargo(
 
 
 @router.get("/transfers")
-def list_cargo_transfers(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_cargo_transfers(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager")),
+):
     xfers = db.query(CargoTransfer).order_by(CargoTransfer.proposed_at.desc()).limit(100).all()
     return [
         {

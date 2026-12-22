@@ -28,7 +28,10 @@ router = APIRouter(prefix="/api/emergency", tags=["Emergency Recovery"])
 
 
 @router.get("/breakdowns")
-def list_breakdowns(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def list_breakdowns(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager", "Driver")),
+):
     items = db.query(Breakdown).order_by(Breakdown.reported_at.desc()).limit(50).all()
     return [serialize_breakdown(db, b) for b in items]
 

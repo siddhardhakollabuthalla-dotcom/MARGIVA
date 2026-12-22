@@ -1,24 +1,27 @@
-"""Administrator console API: manage driver & depot emails, access, and granular permissions."""
+"""Administrator console API: approve/reject role requests, manage driver & depot emails & permissions."""
 
 from __future__ import annotations
 
 import secrets
-from typing import Dict, List
+import uuid
+from typing import Dict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..auth import DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, hash_password, require_roles
 from ..database import get_db
 from ..models import Depot, Driver, Notification, Role, User
-from ..schemas import DepotAccountUpdate, DriverAccountUpdate, UserPermissionsUpdate
+from ..schemas import ApprovalActionRequest, DepotAccountUpdate, DriverAccountUpdate, UserPermissionsUpdate
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Console"])
+
+APPROVABLE_ROLE_NAMES = {"Driver", "Depot Manager", "Logistics Manager", "Customer"}
 
 
 def _effective_permissions(user: User | None, role_name: str) -> Dict[str, bool]:
     defaults = dict(DEFAULT_ROLE_PERMISSIONS.get(role_name, {}))
-    stored = (user.permissions if user and isinstance(user.permissions, dict) else {})
+    stored = user.permissions if user and isinstance(user.permissions, dict) else {}
     result = {p["key"]: bool(defaults.get(p["key"], False)) for p in PERMISSION_CATALOG}
     for k, v in stored.items():
         if k in result:
@@ -50,6 +53,7 @@ def _serialize_driver_admin(d: Driver) -> Dict:
         "user_id": u.id if u else None,
         "email": u.email if u else None,
         "role": role_name,
+        "approval_status": u.approval_status if u else "Approved",
         "is_active": bool(u.is_active) if u else False,
         "has_login": u is not None,
         "permissions": _effective_permissions(u, role_name),
@@ -69,9 +73,10 @@ def _serialize_depot_admin(db: Session, dep: Depot) -> Dict:
         "operating_status": dep.operating_status,
         "assigned_trucks_count": len(dep.vehicles),
         "user_id": u.id if u else None,
-        "email": (u.email if u else dep.contact_email),
+        "email": u.email if u else dep.contact_email,
         "contact_email": dep.contact_email,
         "role": role_name,
+        "approval_status": u.approval_status if u else "Approved",
         "is_active": bool(u.is_active) if u else False,
         "has_login": u is not None,
         "permissions": _effective_permissions(u, role_name),
@@ -79,17 +84,24 @@ def _serialize_depot_admin(db: Session, dep: Depot) -> Dict:
 
 
 def _serialize_user_admin(u: User) -> Dict:
-    role_name = u.role.name if u.role else "Driver"
+    role_name = u.role.name if u.role else "Customer"
     return {
         "id": u.id,
         "email": u.email,
         "full_name": u.full_name,
+        "phone": u.phone,
         "role": role_name,
+        "approval_status": u.approval_status or "Approved",
+        "requested_role": u.requested_role,
+        "requested_depot_id": u.requested_depot_id,
+        "requested_depot_name": u.requested_depot.name if u.requested_depot else None,
         "is_active": u.is_active,
         "driver_id": u.driver_profile.id if u.driver_profile else None,
+        "customer_id": u.customer_id,
         "managed_depot_id": u.managed_depot_id,
         "managed_depot_name": u.managed_depot.name if u.managed_depot else None,
         "permissions": _effective_permissions(u, role_name),
+        "created_at": u.created_at.isoformat() if u.created_at else None,
     }
 
 
@@ -105,18 +117,22 @@ def admin_overview(
     driver_rows = [_serialize_driver_admin(d) for d in drivers]
     depot_rows = [_serialize_depot_admin(db, dep) for dep in depots]
     user_rows = [_serialize_user_admin(u) for u in users]
+    pending_rows = [r for r in user_rows if r["approval_status"] == "Pending"]
 
-    active_users = sum(1 for u in users if u.is_active)
-    revoked_users = sum(1 for u in users if not u.is_active)
+    active_users = sum(1 for u in users if u.is_active and u.approval_status == "Approved")
+    revoked_users = sum(1 for u in users if not u.is_active and u.approval_status != "Pending")
     driver_logins = sum(1 for r in driver_rows if r["has_login"])
     depot_logins = sum(1 for r in depot_rows if r["has_login"])
     total_grants = sum(
-        sum(1 for granted in (u.permissions or {}).values() if granted) for u in users if isinstance(u.permissions, dict)
+        sum(1 for granted in (u.permissions or {}).values() if granted)
+        for u in users
+        if isinstance(u.permissions, dict)
     )
 
     return {
         "kpis": {
             "total_users": len(users),
+            "pending_approvals": len(pending_rows),
             "active_users": active_users,
             "revoked_users": revoked_users,
             "driver_accounts": driver_logins,
@@ -127,10 +143,98 @@ def admin_overview(
         },
         "permission_catalog": PERMISSION_CATALOG,
         "roles": [r.name for r in db.query(Role).order_by(Role.id.asc()).all()],
+        "pending_requests": pending_rows,
         "drivers": driver_rows,
         "depots": depot_rows,
         "users": user_rows,
     }
+
+
+@router.post("/requests/{user_id}/approve")
+def approve_access_request(
+    user_id: int,
+    payload: ApprovalActionRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("Administrator")),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User request not found.")
+
+    target_role_name = payload.role or user.requested_role or "Customer"
+    if target_role_name not in APPROVABLE_ROLE_NAMES:
+        raise HTTPException(status_code=400, detail=f"Invalid approval role: {target_role_name}")
+
+    role = _ensure_role(db, target_role_name)
+    user.role_id = role.id
+    user.approval_status = "Approved"
+    user.is_active = True
+    user.permissions = dict(DEFAULT_ROLE_PERMISSIONS.get(target_role_name, {}))
+
+    if target_role_name == "Depot Manager":
+        dep_id = payload.managed_depot_id or user.requested_depot_id
+        if dep_id:
+            dep = db.query(Depot).filter(Depot.id == dep_id).first()
+            if dep:
+                user.managed_depot_id = dep.id
+                if not dep.contact_email:
+                    dep.contact_email = user.email
+
+    if target_role_name == "Driver" and not user.driver_profile:
+        driver = Driver(
+            code=f"DRV-{uuid.uuid4().hex[:4].upper()}",
+            user_id=user.id,
+            full_name=user.full_name,
+            phone=user.phone or "+91-90000-00000",
+            license_number=f"PEND-{uuid.uuid4().hex[:6].upper()}",
+            experience_years=1,
+            status="Available",
+        )
+        db.add(driver)
+
+    db.add(
+        Notification(
+            target_role="Administrator",
+            notif_type="success",
+            title=f"Approved: {user.email} as {target_role_name}",
+            message=f"Administrator {admin.email} approved access. {payload.notes or ''}".strip(),
+            entity_type="user",
+            entity_id=user.id,
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return _serialize_user_admin(user)
+
+
+@router.post("/requests/{user_id}/reject")
+def reject_access_request(
+    user_id: int,
+    payload: ApprovalActionRequest | None = None,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("Administrator")),
+):
+    if user_id == admin.id:
+        raise HTTPException(status_code=400, detail="Cannot reject your own Administrator account.")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User request not found.")
+    user.approval_status = "Rejected"
+    user.is_active = False
+    reason = payload.notes if payload and payload.notes else "Declined by Administrator."
+    db.add(
+        Notification(
+            target_role="Administrator",
+            notif_type="warning",
+            title=f"Rejected: {user.email}",
+            message=f"Request for {user.requested_role or 'role'} rejected by {admin.email}. {reason}",
+            entity_type="user",
+            entity_id=user.id,
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return _serialize_user_admin(user)
 
 
 @router.put("/drivers/{driver_id}/account")
@@ -159,6 +263,8 @@ def update_driver_account(
             driver.user.password_hash = hash_password(payload.new_password)
         if payload.is_active is not None:
             driver.user.is_active = payload.is_active
+            if payload.is_active:
+                driver.user.approval_status = "Approved"
         if payload.permissions is not None:
             merged = dict(driver.user.permissions or {})
             merged.update({k: bool(v) for k, v in payload.permissions.items()})
@@ -179,6 +285,8 @@ def update_driver_account(
             role_id=role.id,
             phone=driver.phone,
             is_active=True if payload.is_active is None else payload.is_active,
+            approval_status="Approved",
+            requested_role="Driver",
             permissions=default_perms,
         )
         db.add(new_user)
@@ -227,6 +335,8 @@ def update_depot_account(
             depot_user.password_hash = hash_password(payload.new_password)
         if payload.is_active is not None:
             depot_user.is_active = payload.is_active
+            if payload.is_active:
+                depot_user.approval_status = "Approved"
         if payload.permissions is not None:
             merged = dict(depot_user.permissions or {})
             merged.update({k: bool(v) for k, v in payload.permissions.items()})
@@ -247,6 +357,8 @@ def update_depot_account(
             role_id=role.id,
             phone=depot.contact_phone,
             is_active=True if payload.is_active is None else payload.is_active,
+            approval_status="Approved",
+            requested_role="Depot Manager",
             managed_depot_id=depot.id,
             permissions=default_perms,
         )
@@ -302,6 +414,8 @@ def update_user_permissions(
         if user.id == admin.id and not payload.is_active:
             raise HTTPException(status_code=400, detail="Cannot revoke your own Administrator account.")
         user.is_active = payload.is_active
+        if payload.is_active:
+            user.approval_status = "Approved"
 
     if payload.new_password:
         user.password_hash = hash_password(payload.new_password)
@@ -356,6 +470,7 @@ def grant_user_access(
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     user.is_active = True
+    user.approval_status = "Approved"
     db.add(
         Notification(
             target_role="Administrator",

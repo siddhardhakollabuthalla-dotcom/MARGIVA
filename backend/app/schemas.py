@@ -16,8 +16,11 @@ class UserRegister(BaseModel):
     email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
     full_name: str = Field(min_length=2, max_length=150)
     password: str = Field(min_length=6, max_length=128)
-    role: str = Field(default="Driver")
+    role: str = Field(default="Customer")
     phone: Optional[str] = None
+    business_name: Optional[str] = None
+    address: Optional[str] = None
+    requested_depot_id: Optional[int] = None
 
 
 class UserLogin(BaseModel):
@@ -33,7 +36,10 @@ class UserOut(BaseModel):
     role: str
     phone: Optional[str] = None
     driver_id: Optional[int] = None
+    customer_id: Optional[int] = None
     managed_depot_id: Optional[int] = None
+    approval_status: str = "Approved"
+    requested_role: Optional[str] = None
     permissions: Dict[str, bool] = Field(default_factory=dict)
     is_active: bool = True
 
@@ -42,6 +48,29 @@ class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+class RegisterResponse(BaseModel):
+    status: str  # "approved" | "pending_approval"
+    message: str
+    access_token: Optional[str] = None
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class SupabaseSyncRequest(BaseModel):
+    requested_role: str = Field(default="Customer")
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    business_name: Optional[str] = None
+    address: Optional[str] = None
+    requested_depot_id: Optional[int] = None
+
+
+class ApprovalActionRequest(BaseModel):
+    role: Optional[str] = None
+    managed_depot_id: Optional[int] = None
+    notes: Optional[str] = None
 
 
 # --- Depots ---

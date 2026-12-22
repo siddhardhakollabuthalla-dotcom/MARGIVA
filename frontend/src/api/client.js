@@ -1,6 +1,15 @@
 const TOKEN_KEY = 'fleetopt_token';
 const USER_KEY = 'fleetopt_user';
 
+// When deployed on separate domains (e.g., frontend Vercel + backend Vercel/Render),
+// set VITE_API_URL in your frontend env vars. Leaves empty string for local proxy / Docker Nginx.
+export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+function buildUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path}`;
+}
+
 let dynamicTokenGetter = null;
 
 export function setTokenGetter(fn) {
@@ -44,7 +53,7 @@ export async function apiRequest(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(buildUrl(path), {
     ...options,
     headers,
   });
@@ -80,8 +89,22 @@ export async function apiRequest(path, options = {}) {
 export function createFleetWebSocket(onEvent) {
   const token = getToken();
   if (!token) return null;
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws/fleet?token=${encodeURIComponent(token)}`;
+
+  // Vercel Serverless Functions do not support persistent WebSocket upgrades.
+  // Skip opening WS when targeting a vercel.app backend (use Step Tick / manual refresh).
+  if (API_BASE.includes('.vercel.app')) {
+    return null;
+  }
+
+  let url;
+  if (API_BASE) {
+    const wsBase = API_BASE.replace(/^http/i, 'ws');
+    url = `${wsBase}/ws/fleet?token=${encodeURIComponent(token)}`;
+  } else {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url = `${proto}//${window.location.host}/ws/fleet?token=${encodeURIComponent(token)}`;
+  }
+
   const ws = new WebSocket(url);
   ws.onmessage = (evt) => {
     try {
@@ -107,7 +130,7 @@ export const api = {
   del: (path, token) => apiRequest(path, { method: 'DELETE', token }),
   downloadCsv: async () => {
     const token = getToken();
-    const res = await fetch('/api/analytics/export/csv', {
+    const res = await fetch(buildUrl('/api/analytics/export/csv'), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new Error('Failed to export report');

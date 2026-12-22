@@ -25,11 +25,16 @@ def list_deliveries(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(Delivery)
+    role_name = current_user.role.name if current_user.role else "Customer"
     if status_filter:
         q = q.filter(Delivery.status == status_filter)
-    if vehicle_id is not None:
+    if role_name == "Customer":
+        if not current_user.customer_id:
+            return []
+        q = q.filter(Delivery.customer_id == current_user.customer_id)
+    elif vehicle_id is not None:
         q = q.filter(Delivery.vehicle_id == vehicle_id)
-    elif current_user.role and current_user.role.name == "Driver" and current_user.driver_profile:
+    elif role_name == "Driver" and current_user.driver_profile:
         veh_ids = [v.id for v in current_user.driver_profile.assigned_vehicles]
         if veh_ids:
             q = q.filter(Delivery.vehicle_id.in_(veh_ids))

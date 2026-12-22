@@ -64,7 +64,41 @@ DEFAULT_ROLE_PERMISSIONS = {
         "manage_orders": False,
         "view_analytics": False,
     },
+    "Customer": {
+        "view_routes": False,
+        "update_delivery_status": False,
+        "share_gps": False,
+        "report_breakdown": False,
+        "view_cargo": False,
+        "manage_inventory": False,
+        "assign_vehicles": False,
+        "run_optimization": False,
+        "approve_transfers": False,
+        "manage_orders": False,
+        "view_analytics": False,
+    },
 }
+
+
+SELF_APPROVABLE_ROLES = {"Customer"}
+APPROVAL_REQUIRED_ROLES = {"Driver", "Depot Manager", "Logistics Manager"}
+
+
+def normalize_requested_role(raw_role: Optional[str]) -> str:
+    """Map UI aliases ('User', 'Manager', etc.) to canonical DB role names.
+    Security: NEVER allows requesting 'Administrator' via public signup.
+    """
+    val = (raw_role or "Customer").strip().lower()
+    if val in {"customer", "user", "client"}:
+        return "Customer"
+    if val in {"driver"}:
+        return "Driver"
+    if val in {"depot manager", "manager (depot)", "depot", "manager"}:
+        return "Depot Manager"
+    if val in {"logistics manager", "logistics"}:
+        return "Logistics Manager"
+    # Unknown or 'Administrator' attempt -> treat safely as Customer (no escalation)
+    return "Customer"
 
 
 def user_has_permission(user: User, perm_key: str) -> bool:
@@ -257,7 +291,8 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
     """
     Map a verified Supabase Auth user to an authoritative public.users row.
     Security: ignores user_metadata for role selection; only trusts DB role or
-    server-controlled app_metadata.role (defaulting new accounts to 'Driver').
+    server-controlled app_metadata.role (defaulting new accounts to 'Customer').
+    Blocks any user whose approval_status is 'Pending' or 'Rejected'.
     """
     email = (payload.get("email") or "").strip().lower()
     if not email:
@@ -268,20 +303,30 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
 
     user = db.query(User).filter(User.email == email).first()
     if user:
+        if user.approval_status == "Pending":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your request for '{user.requested_role or 'elevated'}' access is pending Administrator approval.",
+            )
+        if user.approval_status == "Rejected":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your access request was declined by the Administrator.",
+            )
         if not user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
         return user
 
-    # Provision least-privileged role unless server-side app_metadata explicitly assigns one
+    # Provision least-privileged 'Customer' role unless server-side app_metadata explicitly assigns one
     app_meta = payload.get("app_metadata") or {}
     requested_role = app_meta.get("role")
     role = None
     if isinstance(requested_role, str) and requested_role.strip():
         role = db.query(Role).filter(Role.name.ilike(requested_role.strip())).first()
     if not role:
-        role = db.query(Role).filter(Role.name == "Driver").first()
+        role = db.query(Role).filter(Role.name == "Customer").first()
     if not role:
-        role = Role(name="Driver", description="Mobile driver portal role")
+        role = Role(name="Customer", description="Standard customer/user account")
         db.add(role)
         db.flush()
 
@@ -292,11 +337,13 @@ def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
     # Non-usable random password hash so Supabase-managed accounts cannot log in via local password route
     user = User(
         email=email,
-        full_name=full_name or "Driver",
+        full_name=full_name or "Customer",
         password_hash=hash_password(secrets.token_urlsafe(32)),
         role_id=role.id,
         phone=str(phone)[:40] if phone else None,
         is_active=True,
+        approval_status="Approved",
+        requested_role=role.name,
     )
     db.add(user)
     db.commit()
@@ -320,8 +367,20 @@ def get_current_user(
         return _provision_or_fetch_supabase_user(db, payload)
 
     user_id = int(payload.get("sub", 0))
-    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive.")
+    if user.approval_status == "Pending":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your request for '{user.requested_role or 'elevated'}' access is pending Administrator approval.",
+        )
+    if user.approval_status == "Rejected":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your access request was declined by the Administrator.",
+        )
+    if not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive.")
     return user
 

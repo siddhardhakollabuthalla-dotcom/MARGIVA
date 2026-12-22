@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user
+from ..auth import require_roles
 from ..database import get_db
 from ..models import Cargo, Customer, Depot, Driver, User, Vehicle
 from ..services.analytics_service import compute_dashboard_summary
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 @router.get("/summary")
 def dashboard_summary(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager")),
 ):
     return compute_dashboard_summary(db)
 
@@ -25,7 +25,7 @@ def dashboard_summary(
 def global_search(
     q: str = Query(min_length=1, max_length=100),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_roles("Administrator", "Logistics Manager", "Depot Manager")),
 ):
     term = f"%{q.strip()}%"
     vehicles = db.query(Vehicle).filter(Vehicle.registration_number.ilike(term) | Vehicle.vehicle_type.ilike(term)).limit(6).all()

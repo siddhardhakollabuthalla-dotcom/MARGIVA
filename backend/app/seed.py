@@ -9,9 +9,11 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = Path(__file__).resolve().parents[2]
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+for _p in (str(BACKEND_DIR), str(ROOT_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from optimization.constraints import DEFAULT_CARGO_COMPATIBILITY  # noqa: E402
 
@@ -76,6 +78,7 @@ def seed_database(db: Session, force_reset: bool = False) -> dict:
         ("Logistics Manager", "Daily fleet operations, route optimization, and breakdown recovery"),
         ("Depot Manager", "Manages assigned distribution depot inventory, vehicles, and dispatches"),
         ("Driver", "Mobile portal for assigned route, delivery updates, and breakdown reporting"),
+        ("Customer", "Standard user/customer portal to place orders and track own deliveries"),
     ]:
         role = db.query(Role).filter(Role.name == rname).first()
         if not role:

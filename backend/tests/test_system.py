@@ -252,20 +252,79 @@ def test_full_api_and_emergency_recovery_flow(client: TestClient):
     csv_resp = client.get("/api/analytics/export/csv", headers=admin_hdr)
     assert csv_resp.status_code == 200 and "Fleet Analytics" in csv_resp.text
 
-    # Verify self-registration enforces least-privileged Driver role (no privilege escalation)
-    reg = client.post(
+    # Verify self-registration enforces approval workflow:
+    # 1) Attempting 'Administrator' is downgraded safely to Customer (no privilege escalation)
+    reg_adm = client.post(
+        "/api/auth/register",
+        json={
+            "email": "attacker@fleetopt.local",
+            "full_name": "Try Admin",
+            "password": "password123",
+            "role": "Administrator",
+        },
+    )
+    assert reg_adm.status_code == 201, reg_adm.text
+    assert reg_adm.json()["status"] == "approved"
+    assert reg_adm.json()["user"]["role"] == "Customer"
+    cust_hdr = {"Authorization": f"Bearer {reg_adm.json()['access_token']}"}
+    # Customer cannot access internal fleet, analytics, drivers, depots, vehicles, or admin endpoints
+    assert client.get("/api/dashboard/summary", headers=cust_hdr).status_code == 403
+    assert client.get("/api/admin/overview", headers=cust_hdr).status_code == 403
+    assert client.get("/api/analytics", headers=cust_hdr).status_code == 403
+    assert client.get("/api/drivers", headers=cust_hdr).status_code == 403
+    assert client.get("/api/vehicles", headers=cust_hdr).status_code == 403
+    assert client.get("/api/depots", headers=cust_hdr).status_code == 403
+    # Customer CAN place an order for their own profile
+    cust_ord = client.post(
+        "/api/customers/orders",
+        json={"customer_id": 99999, "goods_id": cement["id"], "requested_qty_tons": 3.0, "priority": "Medium"},
+        headers=cust_hdr,
+    )
+    assert cust_ord.status_code == 201, cust_ord.text
+    assert cust_ord.json()["customer_id"] == reg_adm.json()["user"]["customer_id"]
+
+    # 2) Selecting Driver requires Admin approval (no token returned, login blocked until approved)
+    reg_drv = client.post(
         "/api/auth/register",
         json={
             "email": "newdriver@fleetopt.local",
             "full_name": "New Driver",
             "password": "password123",
-            "role": "Administrator",
+            "role": "Driver",
         },
     )
-    assert reg.status_code == 201, reg.text
-    assert reg.json()["user"]["role"] == "Driver"
+    assert reg_drv.status_code == 201, reg_drv.text
+    assert reg_drv.json()["status"] == "pending_approval"
+    assert reg_drv.json()["access_token"] is None
+    assert client.post("/api/auth/login", json={"email": "newdriver@fleetopt.local", "password": "password123"}).status_code == 403
+    pending_id = reg_drv.json()["user"]["id"]
+    ov_pend = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert any(r["id"] == pending_id for r in ov_pend["pending_requests"])
+    # Admin approves -> Driver can now sign in!
+    appr = client.post(f"/api/admin/requests/{pending_id}/approve", json={"role": "Driver"}, headers=admin_hdr)
+    assert appr.status_code == 200 and appr.json()["role"] == "Driver"
+    assert client.post("/api/auth/login", json={"email": "newdriver@fleetopt.local", "password": "password123"}).status_code == 200
+
+    # 3) Selecting Depot Manager requires Admin approval; rejecting keeps access blocked
+    reg_dep = client.post(
+        "/api/auth/register",
+        json={
+            "email": "depot.applicant@fleetopt.local",
+            "full_name": "Depot Applicant",
+            "password": "password123",
+            "role": "Depot Manager",
+            "requested_depot_id": depots[0]["id"],
+        },
+    )
+    assert reg_dep.status_code == 201 and reg_dep.json()["status"] == "pending_approval"
+    dep_uid = reg_dep.json()["user"]["id"]
+    assert client.post(f"/api/admin/requests/{dep_uid}/reject", json={"notes": "Unverified"}, headers=admin_hdr).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "depot.applicant@fleetopt.local", "password": "password123"}).status_code == 403
+
     cfg = client.get("/api/auth/config")
     assert cfg.status_code == 200
+    assert any(r["value"] == "Customer" and not r["requires_approval"] for r in cfg.json()["signup_roles"])
+    assert any(r["value"] == "Depot Manager" and r["requires_approval"] for r in cfg.json()["signup_roles"])
 
     # Reset simulation restores clean initial state, then test MD-CVRP Optimization
     reset = client.post("/api/simulation/reset", headers=admin_hdr)
