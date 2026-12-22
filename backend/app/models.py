@@ -76,11 +76,30 @@ class Depot(Base):
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String(30), unique=True, nullable=False)
     name = Column(String(150), nullable=False)
+    depot_type = Column(String(60), default="Main Distribution Depot", nullable=False)
+    description = Column(Text, nullable=True)
+    year_established = Column(Integer, nullable=True)
     address = Column(Text, nullable=False)
+    city = Column(String(80), nullable=True)
+    district = Column(String(80), nullable=True)
+    state = Column(String(80), nullable=True)
+    country = Column(String(80), default="India", nullable=True)
+    pincode = Column(String(20), nullable=True)
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
     loading_capacity_tons = Column(Float, nullable=False)
     operating_status = Column(String(40), default="Active", nullable=False)
+    approval_status = Column(String(20), default="Approved", nullable=False)
+    rejection_reason = Column(Text, nullable=True)
+    info_request_message = Column(Text, nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    manager_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    manager_name = Column(String(150), nullable=True)
+    alt_contact_person = Column(String(150), nullable=True)
+    emergency_contact = Column(String(40), nullable=True)
+    infrastructure_details = Column(JSON, default=dict, nullable=False)
+    operational_capacity = Column(JSON, default=dict, nullable=False)
     contact_phone = Column(String(40))
     contact_email = Column(String(255))
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -88,6 +107,10 @@ class Depot(Base):
 
     vehicles = relationship("Vehicle", back_populates="depot")
     inventory_items = relationship("Inventory", back_populates="depot", cascade="all, delete-orphan")
+    documents = relationship("DepotDocument", back_populates="depot", cascade="all, delete-orphan")
+    manager_assignments = relationship("DepotManagerAssignment", back_populates="depot", cascade="all, delete-orphan")
+    approval_history = relationship("DepotApprovalHistory", back_populates="depot", cascade="all, delete-orphan")
+    primary_manager = relationship("User", foreign_keys=[manager_id])
 
 
 # 4. drivers
@@ -546,3 +569,74 @@ class VehicleDocument(Base):
 
     vehicle = relationship("Vehicle", back_populates="documents")
     driver = relationship("Driver")
+
+
+# 23. depot_documents (private DB storage — never exposed via public URL)
+class DepotDocument(Base):
+    __tablename__ = "depot_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    depot_id = Column(Integer, ForeignKey("depots.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_type = Column(String(80), nullable=False)
+    file_name = Column(String(255), nullable=False)
+    content_type = Column(String(100), nullable=False)
+    file_size_bytes = Column(Integer, nullable=False)
+    file_bytes = Column(LargeBinary, nullable=False)
+    verification_status = Column(String(20), default="Pending", nullable=False)
+    verification_notes = Column(Text, nullable=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    uploaded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    depot = relationship("Depot", back_populates="documents")
+
+
+# 24. depot_manager_assignments (multi-depot RBAC)
+class DepotManagerAssignment(Base):
+    __tablename__ = "depot_manager_assignments"
+    __table_args__ = (UniqueConstraint("depot_id", "manager_id", name="uq_depot_manager"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    depot_id = Column(Integer, ForeignKey("depots.id", ondelete="CASCADE"), nullable=False, index=True)
+    manager_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    assigned_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    assignment_status = Column(String(20), default="Active", nullable=False)
+    assigned_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    depot = relationship("Depot", back_populates="manager_assignments")
+    manager = relationship("User", foreign_keys=[manager_id])
+
+
+# 25. depot_approval_history (immutable audit trail)
+class DepotApprovalHistory(Base):
+    __tablename__ = "depot_approval_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    depot_id = Column(Integer, ForeignKey("depots.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(40), nullable=False)
+    previous_status = Column(String(20), nullable=True)
+    new_status = Column(String(20), nullable=False)
+    performed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reason = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    depot = relationship("Depot", back_populates="approval_history")
+    actor = relationship("User", foreign_keys=[performed_by_user_id])
+
+
+# 26. vehicle_depot_transfers (immutable transfer history)
+class VehicleDepotTransfer(Base):
+    __tablename__ = "vehicle_depot_transfers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False, index=True)
+    from_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    to_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    transferred_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reason = Column(Text, nullable=True)
+    transferred_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    vehicle = relationship("Vehicle")
+    from_depot = relationship("Depot", foreign_keys=[from_depot_id])
+    to_depot = relationship("Depot", foreign_keys=[to_depot_id])
+    actor = relationship("User", foreign_keys=[transferred_by_user_id])

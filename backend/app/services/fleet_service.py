@@ -67,22 +67,68 @@ def recompute_vehicle_cargo_weight(db: Session, vehicle: Vehicle) -> float:
     return total
 
 
-def serialize_depot(depot: Depot) -> Dict:
+def serialize_depot(depot: Depot, include_details: bool = False) -> Dict:
     total_stock = round(sum(float(i.quantity_tons) for i in depot.inventory_items), 2)
-    return {
+    vehs = depot.vehicles or []
+    unique_driver_ids = {v.assigned_driver_id for v in vehs if v.assigned_driver_id}
+    avail_cap = round(
+        sum(
+            max(0.0, float(v.max_capacity_tons) - float(v.current_cargo_tons))
+            for v in vehs
+            if v.status in {"Available", "Idle"} and (v.verification_status or "Verified") == "Verified"
+        ),
+        2,
+    )
+    active_mgrs = [
+        {
+            "manager_id": a.manager_id,
+            "full_name": a.manager.full_name if a.manager else None,
+            "email": a.manager.email if a.manager else None,
+            "assigned_at": a.assigned_at.isoformat() if a.assigned_at else None,
+        }
+        for a in (depot.manager_assignments or [])
+        if a.assignment_status == "Active"
+    ]
+    data = {
         "id": depot.id,
         "code": depot.code,
         "name": depot.name,
+        "depot_type": depot.depot_type or "Main Distribution Depot",
+        "description": depot.description,
+        "year_established": depot.year_established,
         "address": depot.address,
+        "city": depot.city,
+        "district": depot.district,
+        "state": depot.state,
+        "country": depot.country or "India",
+        "pincode": depot.pincode,
         "latitude": depot.latitude,
         "longitude": depot.longitude,
         "loading_capacity_tons": depot.loading_capacity_tons,
         "operating_status": depot.operating_status,
+        "approval_status": depot.approval_status or "Approved",
+        "rejection_reason": depot.rejection_reason,
+        "info_request_message": depot.info_request_message,
+        "approved_at": depot.approved_at.isoformat() if depot.approved_at else None,
+        "manager_id": depot.manager_id,
+        "manager_name": depot.manager_name or (depot.primary_manager.full_name if depot.primary_manager else None),
+        "alt_contact_person": depot.alt_contact_person,
+        "emergency_contact": depot.emergency_contact,
         "contact_phone": depot.contact_phone,
         "contact_email": depot.contact_email,
-        "assigned_trucks_count": len(depot.vehicles),
-        "available_trucks_count": sum(1 for v in depot.vehicles if v.status in {"Available", "Idle"}),
+        "infrastructure_details": depot.infrastructure_details or {},
+        "operational_capacity": depot.operational_capacity or {},
+        "assigned_managers": active_mgrs,
+        "assigned_trucks_count": len(vehs),
+        "available_trucks_count": sum(1 for v in vehs if v.status in {"Available", "Idle"}),
+        "on_trip_trucks_count": sum(1 for v in vehs if v.status in {"In Transit", "Delivering", "Assigned", "Loading"}),
+        "maintenance_trucks_count": sum(1 for v in vehs if v.status in {"Under Maintenance", "Breakdown"}),
+        "available_vehicle_capacity_tons": avail_cap,
+        "assigned_drivers_count": len(unique_driver_ids),
+        "document_count": len(depot.documents or []),
         "total_inventory_tons": total_stock,
+        "created_at": depot.created_at.isoformat() if depot.created_at else None,
+        "updated_at": depot.updated_at.isoformat() if depot.updated_at else None,
         "inventory": [
             {
                 "id": inv.id,
@@ -96,6 +142,34 @@ def serialize_depot(depot: Depot) -> Dict:
             for inv in depot.inventory_items
         ],
     }
+    if include_details:
+        data["documents"] = [
+            {
+                "id": doc.id,
+                "depot_id": doc.depot_id,
+                "document_type": doc.document_type,
+                "file_name": doc.file_name,
+                "content_type": doc.content_type,
+                "file_size_bytes": doc.file_size_bytes,
+                "verification_status": doc.verification_status,
+                "verification_notes": doc.verification_notes,
+                "uploaded_at": doc.uploaded_at.isoformat() if doc.uploaded_at else None,
+            }
+            for doc in sorted(depot.documents or [], key=lambda x: x.uploaded_at, reverse=True)
+        ]
+        data["approval_history"] = [
+            {
+                "id": h.id,
+                "action": h.action,
+                "previous_status": h.previous_status,
+                "new_status": h.new_status,
+                "reason": h.reason,
+                "actor_email": h.actor.email if h.actor else "System",
+                "created_at": h.created_at.isoformat() if h.created_at else None,
+            }
+            for h in sorted(depot.approval_history or [], key=lambda x: x.created_at, reverse=True)
+        ]
+    return data
 
 
 def serialize_vehicle(vehicle: Vehicle, include_cargo: bool = False) -> Dict:

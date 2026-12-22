@@ -103,12 +103,21 @@ async def run_optimization(
     current_user: User = Depends(require_permission("run_optimization")),
 ):
     s = get_settings()
-    depots = db.query(Depot).all()
+    depots = (
+        db.query(Depot)
+        .filter(Depot.approval_status == "Approved", Depot.operating_status == "Active")
+        .all()
+    )
+    approved_depot_ids = {d.id for d in depots}
     vehicles = db.query(Vehicle).all()
     statuses = ["Pending", "Assigned"] if payload.include_assigned_orders else ["Pending"]
     orders = db.query(Order).filter(Order.status.in_(statuses)).all()
 
-    inv_map = {(i.depot_id, i.goods_id): float(i.quantity_tons - i.reserved_tons) for i in db.query(Inventory).all()}
+    inv_map = {
+        (i.depot_id, i.goods_id): float(i.quantity_tons - i.reserved_tons)
+        for i in db.query(Inventory).all()
+        if i.depot_id in approved_depot_ids
+    }
 
     depots_data = [
         {
@@ -138,7 +147,7 @@ async def run_optimization(
             "height_m": v.height_m,
         }
         for v in vehicles
-        if v.assigned_depot_id is not None
+        if v.assigned_depot_id in approved_depot_ids
         and v.status != "Pending Verification"
         and (v.verification_status or "Verified") == "Verified"
     ]

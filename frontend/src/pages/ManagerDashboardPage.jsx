@@ -138,10 +138,13 @@ export default function ManagerDashboardPage({ onNavigate, refreshKey = 0 }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button onClick={() => onNavigate('depots')} className="btn-primary">
+            <Building2 className="w-3.5 h-3.5" /> Register New Depot
+          </button>
           <button onClick={load} className="btn-secondary">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
-          <button onClick={() => onNavigate('dashboard')} className="btn-primary">
+          <button onClick={() => onNavigate('dashboard')} className="btn-secondary">
             Operations overview
           </button>
         </div>

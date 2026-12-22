@@ -12,6 +12,7 @@ import CustomerPortalPage from './pages/CustomerPortalPage';
 import CustomersPage from './pages/CustomersPage';
 import DashboardPage from './pages/DashboardPage';
 import DeliveriesPage from './pages/DeliveriesPage';
+import DepotNetworkPage from './pages/DepotNetworkPage';
 import DepotsPage from './pages/DepotsPage';
 import DriverPortalPage from './pages/DriverPortalPage';
 import DriversPage from './pages/DriversPage';
@@ -31,6 +32,7 @@ const CUSTOMER_ONLY = ['Customer'];
 
 const ROUTE_ROLES = {
   admin: ADMIN_ONLY,
+  'depot-approvals': ['Administrator', 'Logistics Manager'],
   'manager-portal': MANAGER_ONLY,
   'customer-portal': CUSTOMER_ONLY,
   dashboard: MANAGE_ROLES,
@@ -144,6 +146,8 @@ export default function App() {
         return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
       case 'depots':
         return <DepotsPage onRefreshAll={bumpRefresh} />;
+      case 'depot-approvals':
+        return <DepotNetworkPage onRefreshAll={bumpRefresh} />;
       case 'vehicles':
         return <VehiclesPage onRefreshAll={bumpRefresh} />;
       case 'drivers':

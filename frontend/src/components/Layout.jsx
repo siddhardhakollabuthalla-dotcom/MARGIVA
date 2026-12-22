@@ -57,7 +57,8 @@ export const NAV_GROUPS = [
   {
     label: 'Assets & freight',
     items: [
-      { key: 'depots', label: 'Depots', icon: Building2, roles: MANAGE_ROLES },
+      { key: 'depots', label: 'My depots', icon: Building2, roles: MANAGE_ROLES },
+      { key: 'depot-approvals', label: 'Depot network', icon: Building2, roles: ['Administrator', 'Logistics Manager'] },
       { key: 'vehicles', label: 'Vehicles', icon: Truck, roles: MANAGE_ROLES },
       { key: 'drivers', label: 'Drivers', icon: UserCheck, roles: MANAGE_ROLES },
       { key: 'cargo', label: 'Cargo ledger', icon: Boxes, roles: MANAGE_ROLES },

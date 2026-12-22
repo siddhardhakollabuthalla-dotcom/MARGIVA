@@ -119,12 +119,50 @@ class DocumentVerificationUpdate(BaseModel):
 class DepotBase(BaseModel):
     code: str = Field(min_length=2, max_length=30)
     name: str = Field(min_length=2, max_length=150)
+    depot_type: str = "Main Distribution Depot"
+    description: Optional[str] = None
+    year_established: Optional[int] = Field(default=None, ge=1900, le=2035)
     address: str
+    city: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = "India"
+    pincode: Optional[str] = None
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     loading_capacity_tons: float = Field(gt=0)
     operating_status: str = "Active"
     contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    manager_name: Optional[str] = None
+    alt_contact_person: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    infrastructure_details: Dict[str, Any] = Field(default_factory=dict)
+    operational_capacity: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DepotRegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    depot_type: str = "Regional Depot"
+    description: Optional[str] = None
+    year_established: Optional[int] = Field(default=None, ge=1900, le=2035)
+    operating_status: str = "Active"
+    country: str = "India"
+    state: str = Field(min_length=2, max_length=80)
+    district: str = Field(min_length=2, max_length=80)
+    city: str = Field(min_length=2, max_length=80)
+    address: str = Field(min_length=5)
+    pincode: str = Field(min_length=4, max_length=20)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    contact_phone: str = Field(min_length=6, max_length=40)
+    contact_email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    manager_name: Optional[str] = None
+    alt_contact_person: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    loading_capacity_tons: float = Field(gt=0)
+    infrastructure_details: Dict[str, Any] = Field(default_factory=dict)
+    operational_capacity: Dict[str, Any] = Field(default_factory=dict)
 
 
 class DepotCreate(DepotBase):
@@ -133,12 +171,40 @@ class DepotCreate(DepotBase):
 
 class DepotUpdate(BaseModel):
     name: Optional[str] = None
+    depot_type: Optional[str] = None
+    description: Optional[str] = None
+    year_established: Optional[int] = Field(default=None, ge=1900, le=2035)
     address: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = None
+    pincode: Optional[str] = None
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     loading_capacity_tons: Optional[float] = Field(default=None, gt=0)
     operating_status: Optional[str] = None
     contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    manager_name: Optional[str] = None
+    alt_contact_person: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    infrastructure_details: Optional[Dict[str, Any]] = None
+    operational_capacity: Optional[Dict[str, Any]] = None
+
+
+class DepotApprovalAction(BaseModel):
+    reason: Optional[str] = None
+    message: Optional[str] = None
+
+
+class DepotManagerAssignRequest(BaseModel):
+    manager_id: int
+
+
+class DepotVehicleTransferRequest(BaseModel):
+    vehicle_id: int
+    reason: Optional[str] = None
 
 
 class InventoryAdjust(BaseModel):
