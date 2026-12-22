@@ -1,0 +1,259 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { api, clearAuth, getStoredUser, getToken, setAuth, setTokenGetter } from '../api/client';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+
+const AuthContext = createContext(null);
+
+const DEMO_EMAILS = new Set([
+  'siddhardhakollabuthalla@gmail.com',
+  'admin@fleetopt.local',
+  'manager@fleetopt.local',
+  'driver@fleetopt.local',
+]);
+
+export function AuthProvider({ children }) {
+  const [session, setSession] = useState(null);
+  const [user, setUser] = useState(getStoredUser());
+  const [authProvider, setAuthProvider] = useState(null); // 'supabase' | 'local' | null
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const sessionTokenRef = useRef(null);
+
+  useEffect(() => {
+    setTokenGetter(() => sessionTokenRef.current || null);
+    return () => setTokenGetter(null);
+  }, []);
+
+  const syncProfileFromBackend = useCallback(async (accessToken, providerLabel) => {
+    const profile = await api.get('/api/auth/me', accessToken);
+    setUser(profile);
+    setAuthProvider(providerLabel);
+    if (providerLabel === 'local') {
+      setAuth(accessToken, profile);
+    } else {
+      // Keep user metadata cache light; session token is managed by supabase-js
+      setAuth(null, profile);
+    }
+    return profile;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const handleUnauthorized = () => {
+      if (!sessionTokenRef.current) {
+        clearAuth();
+        setUser(null);
+        setAuthProvider(null);
+      }
+    };
+    window.addEventListener('fleetopt:unauthorized', handleUnauthorized);
+
+    const bootstrap = async () => {
+      // 1. Check active Supabase session first when configured
+      if (isSupabaseConfigured && supabase) {
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.access_token) {
+          sessionTokenRef.current = data.session.access_token;
+          if (active) setSession(data.session);
+          try {
+            await syncProfileFromBackend(data.session.access_token, 'supabase');
+          } catch {
+            // Backend unreachable or token invalid
+            await supabase.auth.signOut();
+            sessionTokenRef.current = null;
+            if (active) {
+              setSession(null);
+              setUser(null);
+              setAuthProvider(null);
+            }
+          }
+          if (active) setLoading(false);
+          return;
+        }
+      }
+
+      // 2. Fallback to local demo JWT stored in localStorage
+      const localToken = getToken();
+      if (localToken) {
+        try {
+          await syncProfileFromBackend(localToken, 'local');
+        } catch {
+          clearAuth();
+          if (active) {
+            setUser(null);
+            setAuthProvider(null);
+          }
+        }
+      }
+      if (active) setLoading(false);
+    };
+
+    bootstrap();
+
+    // Subscribe to Supabase Auth lifecycle events (auto token refresh, sign-in/out, password recovery)
+    let subscription = null;
+    if (isSupabaseConfigured && supabase) {
+      const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecovery(true);
+        }
+        if (event === 'SIGNED_OUT') {
+          sessionTokenRef.current = null;
+          setSession(null);
+          setUser(null);
+          setAuthProvider(null);
+          clearAuth();
+          return;
+        }
+        if (nextSession?.access_token) {
+          sessionTokenRef.current = nextSession.access_token;
+          setSession(nextSession);
+          // Defer async backend sync outside the synchronous auth callback
+          setTimeout(() => {
+            syncProfileFromBackend(nextSession.access_token, 'supabase').catch(() => {});
+          }, 0);
+        }
+      });
+      subscription = data.subscription;
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('fleetopt:unauthorized', handleUnauthorized);
+      subscription?.unsubscribe();
+    };
+  }, [syncProfileFromBackend]);
+
+  const login = async (email, password) => {
+    const normalized = email.trim().toLowerCase();
+
+    // Try Supabase Auth first when configured
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: normalized,
+        password,
+      });
+      if (!error && data?.session?.access_token) {
+        sessionTokenRef.current = data.session.access_token;
+        setSession(data.session);
+        const profile = await syncProfileFromBackend(data.session.access_token, 'supabase');
+        return profile;
+      }
+      // If it is not one of the seeded local demo accounts, surface the real Supabase error
+      if (!DEMO_EMAILS.has(normalized)) {
+        throw new Error(error?.message || 'Invalid email or password.');
+      }
+    }
+
+    // Fallback: FastAPI local demo account login
+    const localData = await api.post('/api/auth/login', { email: normalized, password });
+    sessionTokenRef.current = null;
+    setSession(null);
+    setAuth(localData.access_token, localData.user);
+    setUser(localData.user);
+    setAuthProvider('local');
+    return localData.user;
+  };
+
+  const register = async ({ email, password, full_name, phone }) => {
+    const normalized = email.trim().toLowerCase();
+
+    if (isSupabaseConfigured && supabase) {
+      // Security: never pass a privileged role via user_metadata; new signups default to 'Driver' server-side.
+      const { data, error } = await supabase.auth.signUp({
+        email: normalized,
+        password,
+        options: {
+          data: { full_name, phone: phone || '' },
+        },
+      });
+      if (error) throw new Error(error.message);
+
+      if (!data.session) {
+        return {
+          needsEmailConfirmation: true,
+          email: normalized,
+        };
+      }
+
+      sessionTokenRef.current = data.session.access_token;
+      setSession(data.session);
+      const profile = await syncProfileFromBackend(data.session.access_token, 'supabase');
+      return profile;
+    }
+
+    const localData = await api.post('/api/auth/register', {
+      email: normalized,
+      password,
+      full_name,
+      phone,
+    });
+    setAuth(localData.access_token, localData.user);
+    setUser(localData.user);
+    setAuthProvider('local');
+    return localData.user;
+  };
+
+  const resetPassword = async (email) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Password reset requires Supabase Auth configuration.');
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: window.location.origin,
+    });
+    if (error) throw new Error(error.message);
+  };
+
+  const updatePassword = async (newPassword) => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase Auth is not configured.');
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw new Error(error.message);
+    setPasswordRecovery(false);
+  };
+
+  const logout = async () => {
+    if (isSupabaseConfigured && supabase && authProvider === 'supabase') {
+      await supabase.auth.signOut();
+    }
+    sessionTokenRef.current = null;
+    setSession(null);
+    clearAuth();
+    setUser(null);
+    setAuthProvider(null);
+  };
+
+  const canManage = user && ['Administrator', 'Logistics Manager'].includes(user.role);
+  const isAdmin = user?.role === 'Administrator';
+  const isDriver = user?.role === 'Driver';
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        user,
+        authProvider,
+        supabaseEnabled: isSupabaseConfigured,
+        passwordRecovery,
+        loading,
+        login,
+        register,
+        resetPassword,
+        updatePassword,
+        logout,
+        canManage,
+        isAdmin,
+        isDriver,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  return useContext(AuthContext);
+}

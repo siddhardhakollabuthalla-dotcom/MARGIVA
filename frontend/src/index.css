@@ -1,0 +1,118 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #F6F5F1;
+  --sidebar: #EFECE5;
+  --surface: #FFFFFF;
+  --border: #E2DFD7;
+  --border-strong: #CBC6BA;
+  --ink: #141413;
+  --muted: #5D5B55;
+  --accent: #141413;
+  --rust: #C2410C;
+  --danger: #B91C1C;
+  --ok: #15803D;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+  margin: 0;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle warm scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D4D0C6;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B2A6;
+}
+
+/* Leaflet 2.0 crisp neutral overrides */
+.leaflet-container {
+  background: #ECEAE3;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+.leaflet-popup-content-wrapper {
+  background: #FFFFFF;
+  color: #141413;
+  border: 1px solid #D8D4C9;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(20, 20, 19, 0.12);
+}
+.leaflet-popup-tip {
+  background: #FFFFFF;
+  border-right: 1px solid #D8D4C9;
+  border-bottom: 1px solid #D8D4C9;
+}
+.leaflet-popup-close-button {
+  color: #6B6860 !important;
+}
+
+@keyframes pulse-emergency {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(185, 28, 28, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(185, 28, 28, 0);
+  }
+}
+
+.emergency-marker {
+  animation: pulse-emergency 1.5s infinite;
+  border-radius: 4px;
+}
+
+@layer components {
+  .card {
+    @apply bg-white border border-[#E2DFD7] rounded-md;
+  }
+  .btn-primary {
+    @apply bg-[#141413] hover:bg-[#2A2A27] text-[#FBFBF9] font-medium px-3.5 py-2 rounded-md transition-colors text-xs disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center gap-1.5 tracking-[-0.01em];
+  }
+  .btn-secondary {
+    @apply bg-white hover:bg-[#F3F1EB] text-[#141413] border border-[#D4D0C5] font-medium px-3.5 py-2 rounded-md transition-colors text-xs disabled:opacity-45 inline-flex items-center gap-1.5;
+  }
+  .btn-danger {
+    @apply bg-[#B91C1C] hover:bg-[#991B1B] text-white font-medium px-3.5 py-2 rounded-md transition-colors text-xs disabled:opacity-45 inline-flex items-center gap-1.5;
+  }
+  .btn-success {
+    @apply bg-[#15803D] hover:bg-[#166534] text-white font-medium px-3.5 py-2 rounded-md transition-colors text-xs disabled:opacity-45 inline-flex items-center gap-1.5;
+  }
+  .input-dark {
+    @apply w-full bg-white border border-[#D4D0C5] rounded-md px-3 py-2 text-[13px] text-[#141413] placeholder-[#949188] focus:outline-none focus:border-[#141413] focus:ring-1 focus:ring-[#141413]/15 transition-colors;
+  }
+  .table-head {
+    @apply text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#6E6B63] py-2.5 px-3.5 border-b border-[#E2DFD7] bg-[#FAF9F6] whitespace-nowrap;
+  }
+  .table-cell {
+    @apply py-2.5 px-3.5 text-[12.5px] text-[#1F1F1D] border-b border-[#EEEDE8] align-middle;
+  }
+}
+
+/* Override page-level legacy dark class tokens cleanly via global neutral polish */
+@media print {
+  aside, header { display: none !important; }
+  main { padding: 0 !important; }
+  body { background: #FFFFFF !important; }
+}

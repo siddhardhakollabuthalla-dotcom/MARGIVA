@@ -1,0 +1,342 @@
+"""Authentication (Supabase Auth JWKS + local bcrypt/JWT fallback) and RBAC."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
+
+import bcrypt
+import httpx
+import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt import PyJWKClient
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .database import get_db
+from .models import Role, User
+
+settings = get_settings()
+bearer_scheme = HTTPBearer(auto_error=False)
+
+PERMISSION_CATALOG = [
+    {"key": "view_routes", "label": "View routes", "scope": "driver"},
+    {"key": "update_delivery_status", "label": "Update deliveries", "scope": "driver"},
+    {"key": "share_gps", "label": "Share GPS", "scope": "driver"},
+    {"key": "report_breakdown", "label": "Report breakdown", "scope": "driver"},
+    {"key": "view_cargo", "label": "View cargo", "scope": "both"},
+    {"key": "manage_inventory", "label": "Manage inventory", "scope": "depot"},
+    {"key": "assign_vehicles", "label": "Assign vehicles", "scope": "depot"},
+    {"key": "run_optimization", "label": "Run optimization", "scope": "depot"},
+    {"key": "approve_transfers", "label": "Approve transfers", "scope": "depot"},
+    {"key": "manage_orders", "label": "Manage orders", "scope": "depot"},
+    {"key": "view_analytics", "label": "View reports", "scope": "depot"},
+]
+
+DEFAULT_ROLE_PERMISSIONS = {
+    "Administrator": {p["key"]: True for p in PERMISSION_CATALOG},
+    "Logistics Manager": {p["key"]: True for p in PERMISSION_CATALOG},
+    "Depot Manager": {
+        "view_routes": True,
+        "update_delivery_status": True,
+        "share_gps": False,
+        "report_breakdown": True,
+        "view_cargo": True,
+        "manage_inventory": True,
+        "assign_vehicles": True,
+        "run_optimization": True,
+        "approve_transfers": True,
+        "manage_orders": True,
+        "view_analytics": True,
+    },
+    "Driver": {
+        "view_routes": True,
+        "update_delivery_status": True,
+        "share_gps": True,
+        "report_breakdown": True,
+        "view_cargo": True,
+        "manage_inventory": False,
+        "assign_vehicles": False,
+        "run_optimization": False,
+        "approve_transfers": False,
+        "manage_orders": False,
+        "view_analytics": False,
+    },
+}
+
+
+def user_has_permission(user: User, perm_key: str) -> bool:
+    role_name = user.role.name if user.role else "Driver"
+    if role_name == "Administrator":
+        return True
+    if not user.is_active:
+        return False
+    stored = user.permissions if isinstance(user.permissions, dict) else {}
+    if perm_key in stored:
+        return bool(stored[perm_key])
+    return bool(DEFAULT_ROLE_PERMISSIONS.get(role_name, {}).get(perm_key, False))
+
+
+def require_permission(perm_key: str) -> Callable:
+    def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if not user_has_permission(current_user, perm_key):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission '{perm_key}' has been revoked for your account.",
+            )
+        return current_user
+
+    return _checker
+
+_jwks_client: Optional[PyJWKClient] = None
+_jwks_url_cached: Optional[str] = None
+
+
+def _get_jwks_client() -> Optional[PyJWKClient]:
+    global _jwks_client, _jwks_url_cached
+    base = settings.SUPABASE_URL.rstrip("/")
+    if not base:
+        return None
+    jwks_url = f"{base}/auth/v1/.well-known/jwks.json"
+    if _jwks_client is None or _jwks_url_cached != jwks_url:
+        _jwks_client = PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
+        _jwks_url_cached = jwks_url
+    return _jwks_client
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+def create_access_token(
+    user_id: int,
+    email: str,
+    role_name: str,
+    expires_minutes: Optional[int] = None,
+) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "role": role_name,
+        "iss": "fleetopt-local",
+        "exp": expire,
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def _is_supabase_token(token: str) -> bool:
+    """Peek issuer claim (unverified) to route token to Supabase vs local verifier."""
+    base = settings.SUPABASE_URL.rstrip("/")
+    if not base:
+        return False
+    try:
+        unverified = jwt.decode(token, options={"verify_signature": False})
+        iss = str(unverified.get("iss") or "")
+        return iss.startswith(base)
+    except Exception:
+        return False
+
+
+def _verify_supabase_token(token: str) -> dict:
+    """
+    Verify a Supabase Auth access token using:
+    1. Asymmetric JWKS (ES256 / RS256) from /auth/v1/.well-known/jwks.json
+    2. Legacy HS256 SUPABASE_JWT_SECRET (if configured)
+    3. Direct /auth/v1/user lookup with publishable key fallback
+
+    Security: never reads authorization roles from user_metadata.
+    """
+    base = settings.SUPABASE_URL.rstrip("/")
+    expected_iss = f"{base}/auth/v1"
+
+    # 1. Try asymmetric JWKS verification (Supabase modern signing keys)
+    jwks_client = _get_jwks_client()
+    if jwks_client is not None:
+        try:
+            header = jwt.get_unverified_header(token)
+            alg = header.get("alg", "")
+            if alg in {"ES256", "RS256"}:
+                signing_key = jwks_client.get_signing_key_from_jwt(token)
+                payload = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=[alg],
+                    audience="authenticated",
+                    issuer=expected_iss,
+                )
+                return {
+                    "auth_provider": "supabase",
+                    "sub": payload.get("sub"),
+                    "email": payload.get("email"),
+                    "app_metadata": payload.get("app_metadata") or {},
+                    "user_metadata": payload.get("user_metadata") or {},
+                }
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Supabase session expired.")
+        except Exception:
+            pass
+
+    # 2. Try legacy HS256 JWT secret if configured
+    if settings.SUPABASE_JWT_SECRET:
+        try:
+            payload = jwt.decode(
+                token,
+                settings.SUPABASE_JWT_SECRET,
+                algorithms=["HS256"],
+                audience="authenticated",
+                issuer=expected_iss,
+            )
+            return {
+                "auth_provider": "supabase",
+                "sub": payload.get("sub"),
+                "email": payload.get("email"),
+                "app_metadata": payload.get("app_metadata") or {},
+                "user_metadata": payload.get("user_metadata") or {},
+            }
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Supabase session expired.")
+        except jwt.InvalidTokenError:
+            pass
+
+    # 3. Fallback: verify token live with Supabase Auth /auth/v1/user
+    if settings.SUPABASE_PUBLISHABLE_KEY:
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.get(
+                    f"{base}/auth/v1/user",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "apikey": settings.SUPABASE_PUBLISHABLE_KEY,
+                    },
+                )
+            if resp.status_code == 200:
+                u = resp.json()
+                return {
+                    "auth_provider": "supabase",
+                    "sub": u.get("id"),
+                    "email": u.get("email"),
+                    "app_metadata": u.get("app_metadata") or {},
+                    "user_metadata": u.get("user_metadata") or {},
+                }
+        except Exception:
+            pass
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or unverifiable Supabase authentication token.",
+    )
+
+
+def decode_token(token: str) -> dict:
+    """Verify either a Supabase Auth JWT or a local FastAPI demo JWT."""
+    if _is_supabase_token(token):
+        return _verify_supabase_token(token)
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload["auth_provider"] = "local"
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token has expired.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
+
+
+def _provision_or_fetch_supabase_user(db: Session, payload: dict) -> User:
+    """
+    Map a verified Supabase Auth user to an authoritative public.users row.
+    Security: ignores user_metadata for role selection; only trusts DB role or
+    server-controlled app_metadata.role (defaulting new accounts to 'Driver').
+    """
+    email = (payload.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Supabase token missing email claim.",
+        )
+
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        if not user.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
+        return user
+
+    # Provision least-privileged role unless server-side app_metadata explicitly assigns one
+    app_meta = payload.get("app_metadata") or {}
+    requested_role = app_meta.get("role")
+    role = None
+    if isinstance(requested_role, str) and requested_role.strip():
+        role = db.query(Role).filter(Role.name.ilike(requested_role.strip())).first()
+    if not role:
+        role = db.query(Role).filter(Role.name == "Driver").first()
+    if not role:
+        role = Role(name="Driver", description="Mobile driver portal role")
+        db.add(role)
+        db.flush()
+
+    user_meta = payload.get("user_metadata") or {}
+    full_name = str(user_meta.get("full_name") or email.split("@")[0]).strip()[:150]
+    phone = user_meta.get("phone")
+
+    # Non-usable random password hash so Supabase-managed accounts cannot log in via local password route
+    user = User(
+        email=email,
+        full_name=full_name or "Driver",
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        role_id=role.id,
+        phone=str(phone)[:40] if phone else None,
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    payload = decode_token(credentials.credentials)
+
+    if payload.get("auth_provider") == "supabase":
+        return _provision_or_fetch_supabase_user(db, payload)
+
+    user_id = int(payload.get("sub", 0))
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive.")
+    return user
+
+
+def require_roles(*allowed_roles: str) -> Callable:
+    """Dependency factory enforcing RBAC role membership."""
+    allowed = {r.lower() for r in allowed_roles}
+
+    def _checker(current_user: User = Depends(get_current_user)) -> User:
+        role_name = (current_user.role.name if current_user.role else "").lower()
+        if role_name not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied. Required role: {', '.join(allowed_roles)}.",
+            )
+        return current_user
+
+    return _checker

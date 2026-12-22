@@ -1,0 +1,478 @@
+"""All 20 normalized SQLAlchemy ORM models matching database/postgis_schema.sql."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import relationship
+
+from .database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# 1. roles
+class Role(Base):
+    __tablename__ = "roles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)
+    description = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# 2. users
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    full_name = Column(String(150), nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
+    phone = Column(String(40))
+    is_active = Column(Boolean, default=True, nullable=False)
+    permissions = Column(JSON, default=dict, nullable=False)
+    managed_depot_id = Column(Integer, ForeignKey("depots.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    role = relationship("Role")
+    driver_profile = relationship("Driver", back_populates="user", uselist=False)
+    managed_depot = relationship("Depot", foreign_keys=[managed_depot_id])
+
+
+# 3. depots
+class Depot(Base):
+    __tablename__ = "depots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(30), unique=True, nullable=False)
+    name = Column(String(150), nullable=False)
+    address = Column(Text, nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    loading_capacity_tons = Column(Float, nullable=False)
+    operating_status = Column(String(40), default="Active", nullable=False)
+    contact_phone = Column(String(40))
+    contact_email = Column(String(255))
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    vehicles = relationship("Vehicle", back_populates="depot")
+    inventory_items = relationship("Inventory", back_populates="depot", cascade="all, delete-orphan")
+
+
+# 4. drivers
+class Driver(Base):
+    __tablename__ = "drivers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(30), unique=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), unique=True, nullable=True)
+    full_name = Column(String(150), nullable=False)
+    phone = Column(String(40), nullable=False)
+    license_number = Column(String(80), unique=True, nullable=False)
+    experience_years = Column(Integer, default=1, nullable=False)
+    status = Column(String(40), default="Available", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    user = relationship("User", back_populates="driver_profile")
+    assigned_vehicles = relationship("Vehicle", back_populates="driver")
+
+
+# 5. vehicles
+class Vehicle(Base):
+    __tablename__ = "vehicles"
+    __table_args__ = (
+        CheckConstraint("max_capacity_tons > 0", name="chk_veh_max_cap_pos"),
+        CheckConstraint("current_cargo_tons >= 0", name="chk_veh_cur_cargo_nonneg"),
+        CheckConstraint("current_cargo_tons <= max_capacity_tons + 0.001", name="chk_veh_cap_limit"),
+        Index("idx_vehicles_status", "status"),
+        Index("idx_vehicles_depot", "assigned_depot_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(30), unique=True, nullable=False)
+    registration_number = Column(String(40), unique=True, nullable=False, index=True)
+    vehicle_type = Column(String(60), nullable=False)
+    max_capacity_tons = Column(Float, nullable=False)
+    current_cargo_tons = Column(Float, default=0.0, nullable=False)
+    fuel_efficiency_km_per_l = Column(Float, default=4.0, nullable=False)
+    assigned_driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
+    assigned_depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    speed_kmh = Column(Float, default=0.0, nullable=False)
+    current_destination = Column(String(255))
+    status = Column(String(40), default="Available", nullable=False)
+    last_maintenance_date = Column(Date, nullable=True)
+    next_maintenance_date = Column(Date, nullable=True)
+    maintenance_notes = Column(Text, nullable=True)
+    total_distance_km = Column(Float, default=0.0, nullable=False)
+    is_gps_simulated = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    depot = relationship("Depot", back_populates="vehicles")
+    driver = relationship("Driver", back_populates="assigned_vehicles")
+    cargo_items = relationship("Cargo", back_populates="vehicle")
+
+    @property
+    def remaining_capacity_tons(self) -> float:
+        return round(max(0.0, float(self.max_capacity_tons) - float(self.current_cargo_tons)), 3)
+
+
+# 6. customers
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(30), unique=True, nullable=False)
+    name = Column(String(150), nullable=False)
+    business_name = Column(String(200), nullable=False)
+    contact_phone = Column(String(40))
+    contact_email = Column(String(255))
+    address = Column(Text, nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    priority = Column(String(20), default="Medium", nullable=False)
+    status = Column(String(40), default="Active", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+# 7. goods
+class Goods(Base):
+    __tablename__ = "goods"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(30), unique=True, nullable=False)
+    name = Column(String(150), nullable=False)
+    category = Column(String(80), nullable=False)
+    unit = Column(String(30), default="tons", nullable=False)
+    unit_weight_tons = Column(Float, default=1.0, nullable=False)
+    unit_volume_m3 = Column(Float, default=0.5, nullable=False)
+    requires_special_handling = Column(Boolean, default=False, nullable=False)
+    compatible_vehicle_types = Column(JSON, default=list, nullable=False)
+    description = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# 8. inventory
+class Inventory(Base):
+    __tablename__ = "inventory"
+    __table_args__ = (
+        UniqueConstraint("depot_id", "goods_id", name="uq_inventory_depot_goods"),
+        CheckConstraint("quantity_tons >= 0", name="chk_inv_qty_nonneg"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    depot_id = Column(Integer, ForeignKey("depots.id", ondelete="CASCADE"), nullable=False)
+    goods_id = Column(Integer, ForeignKey("goods.id", ondelete="CASCADE"), nullable=False)
+    quantity_tons = Column(Float, default=0.0, nullable=False)
+    reserved_tons = Column(Float, default=0.0, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    depot = relationship("Depot", back_populates="inventory_items")
+    goods = relationship("Goods")
+
+
+# 9. orders
+class Order(Base):
+    __tablename__ = "orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_code = Column(String(40), unique=True, nullable=False)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+    goods_id = Column(Integer, ForeignKey("goods.id"), nullable=False)
+    requested_qty_tons = Column(Float, nullable=False)
+    priority = Column(String(20), default="Medium", nullable=False)
+    assigned_depot_id = Column(Integer, ForeignKey("depots.id"), nullable=True)
+    status = Column(String(40), default="Pending", nullable=False)
+    requested_date = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    notes = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    customer = relationship("Customer")
+    goods = relationship("Goods")
+    depot = relationship("Depot")
+
+
+# 10. optimization_runs
+class OptimizationRun(Base):
+    __tablename__ = "optimization_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    run_code = Column(String(40), unique=True, nullable=False)
+    run_type = Column(String(40), default="initial_mdcvrp", nullable=False)
+    solver_used = Column(String(120), nullable=False)
+    distance_source = Column(String(120), nullable=False)
+    objective = Column(String(60), default="min_distance", nullable=False)
+    status = Column(String(40), nullable=False)
+    baseline_distance_km = Column(Float, default=0.0, nullable=False)
+    total_distance_km = Column(Float, default=0.0, nullable=False)
+    distance_saved_km = Column(Float, default=0.0, nullable=False)
+    estimated_duration_min = Column(Float, default=0.0, nullable=False)
+    estimated_cost = Column(Float, default=0.0, nullable=False)
+    vehicles_used = Column(Integer, default=0, nullable=False)
+    avg_utilization_pct = Column(Float, default=0.0, nullable=False)
+    return_to_depot = Column(Boolean, default=True, nullable=False)
+    infeasibility_reasons = Column(JSON, default=list)
+    summary_json = Column(JSON, default=dict)
+    triggered_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    routes = relationship("Route", back_populates="optimization_run")
+
+
+# 11. routes
+class Route(Base):
+    __tablename__ = "routes"
+    __table_args__ = (Index("idx_routes_veh_active", "vehicle_id", "is_active"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_code = Column(String(40), unique=True, nullable=False)
+    optimization_run_id = Column(Integer, ForeignKey("optimization_runs.id", ondelete="SET NULL"), nullable=True)
+    depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=False)
+    status = Column(String(40), default="Planned", nullable=False)
+    total_distance_km = Column(Float, default=0.0, nullable=False)
+    estimated_duration_min = Column(Float, default=0.0, nullable=False)
+    total_load_tons = Column(Float, default=0.0, nullable=False)
+    remaining_capacity_tons = Column(Float, default=0.0, nullable=False)
+    polyline_json = Column(JSON, default=list, nullable=False)
+    current_waypoint_idx = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    optimization_run = relationship("OptimizationRun", back_populates="routes")
+    depot = relationship("Depot")
+    vehicle = relationship("Vehicle")
+    stops = relationship("RouteStop", back_populates="route", cascade="all, delete-orphan", order_by="RouteStop.stop_sequence")
+
+
+# 12. route_stops
+class RouteStop(Base):
+    __tablename__ = "route_stops"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id", ondelete="CASCADE"), nullable=False, index=True)
+    stop_sequence = Column(Integer, nullable=False)
+    stop_type = Column(String(20), nullable=False)
+    depot_id = Column(Integer, ForeignKey("depots.id"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    planned_load_tons = Column(Float, default=0.0, nullable=False)
+    distance_from_prev_km = Column(Float, default=0.0, nullable=False)
+    eta_minutes = Column(Float, default=0.0, nullable=False)
+    status = Column(String(30), default="Pending", nullable=False)
+    arrived_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    route = relationship("Route", back_populates="stops")
+    customer = relationship("Customer")
+    depot = relationship("Depot")
+
+
+# 13. cargo
+class Cargo(Base):
+    __tablename__ = "cargo"
+    __table_args__ = (
+        Index("idx_cargo_vehicle", "assigned_vehicle_id"),
+        Index("idx_cargo_customer", "destination_customer_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    cargo_code = Column(String(40), unique=True, nullable=False)
+    goods_id = Column(Integer, ForeignKey("goods.id"), nullable=False)
+    goods_name = Column(String(150), nullable=False)
+    goods_category = Column(String(80), nullable=False)
+    quantity = Column(Float, nullable=False)
+    weight_tons = Column(Float, nullable=False)
+    volume_m3 = Column(Float, default=0.0, nullable=False)
+    loading_depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    destination_customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+    assigned_vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"), nullable=True)
+    loading_date = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    delivery_status = Column(String(40), default="Pending", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    goods = relationship("Goods")
+    loading_depot = relationship("Depot")
+    destination_customer = relationship("Customer")
+    vehicle = relationship("Vehicle", back_populates="cargo_items")
+    order = relationship("Order")
+
+
+# 14. deliveries
+class Delivery(Base):
+    __tablename__ = "deliveries"
+    __table_args__ = (
+        Index("idx_deliveries_status", "status"),
+        Index("idx_deliveries_vehicle", "vehicle_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivery_code = Column(String(40), unique=True, nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"), nullable=True)
+    cargo_id = Column(Integer, ForeignKey("cargo.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+    depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
+    route_id = Column(Integer, ForeignKey("routes.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(40), default="Pending", nullable=False)
+    quantity_tons = Column(Float, nullable=False)
+    delivered_tons = Column(Float, default=0.0, nullable=False)
+    planned_delivery_time = Column(DateTime(timezone=True), nullable=True)
+    actual_delivery_time = Column(DateTime(timezone=True), nullable=True)
+    customer_confirmed = Column(Boolean, default=False, nullable=False)
+    confirmation_notes = Column(Text)
+    delay_reason = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    customer = relationship("Customer")
+    depot = relationship("Depot")
+    vehicle = relationship("Vehicle")
+    cargo = relationship("Cargo")
+    route = relationship("Route")
+    history = relationship("DeliveryHistory", back_populates="delivery", cascade="all, delete-orphan")
+
+
+# 15. vehicle_locations (append-only historical GPS log)
+class VehicleLocation(Base):
+    __tablename__ = "vehicle_locations"
+    __table_args__ = (Index("idx_veh_loc_time", "vehicle_id", "recorded_at"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    speed_kmh = Column(Float, default=0.0, nullable=False)
+    heading_deg = Column(Float, default=0.0, nullable=False)
+    source = Column(String(30), default="simulated", nullable=False)
+    recorded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# 16. breakdowns
+class Breakdown(Base):
+    __tablename__ = "breakdowns"
+    __table_args__ = (Index("idx_breakdowns_status", "status"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    incident_code = Column(String(40), unique=True, nullable=False)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=False)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    severity = Column(String(20), default="Critical", nullable=False)
+    reason = Column(Text, nullable=False)
+    reported_by_source = Column(String(30), default="admin", nullable=False)
+    status = Column(String(40), default="Active", nullable=False)
+    undelivered_weight_tons = Column(Float, default=0.0, nullable=False)
+    pending_destinations_count = Column(Integer, default=0, nullable=False)
+    candidates_identified_at = Column(DateTime(timezone=True), nullable=True)
+    recovered_at = Column(DateTime(timezone=True), nullable=True)
+    additional_distance_km = Column(Float, default=0.0, nullable=False)
+    additional_cost_estimate = Column(Float, default=0.0, nullable=False)
+    reported_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    vehicle = relationship("Vehicle")
+    driver = relationship("Driver")
+    transfers = relationship("CargoTransfer", back_populates="breakdown")
+
+
+# 17. cargo_transfers (immutable audit history)
+class CargoTransfer(Base):
+    __tablename__ = "cargo_transfers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    transfer_code = Column(String(40), unique=True, nullable=False)
+    breakdown_id = Column(Integer, ForeignKey("breakdowns.id", ondelete="SET NULL"), nullable=True)
+    cargo_id = Column(Integer, ForeignKey("cargo.id"), nullable=False)
+    from_vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=False)
+    to_vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=False)
+    transferred_weight_tons = Column(Float, nullable=False)
+    destination_customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+    status = Column(String(30), default="Proposed", nullable=False)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text)
+    proposed_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+
+    breakdown = relationship("Breakdown", back_populates="transfers")
+    cargo = relationship("Cargo")
+    from_vehicle = relationship("Vehicle", foreign_keys=[from_vehicle_id])
+    to_vehicle = relationship("Vehicle", foreign_keys=[to_vehicle_id])
+    destination_customer = relationship("Customer")
+
+
+# 18. vehicle_assignments
+class VehicleAssignment(Base):
+    __tablename__ = "vehicle_assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=False)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="SET NULL"), nullable=True)
+    route_id = Column(Integer, ForeignKey("routes.id", ondelete="SET NULL"), nullable=True)
+    depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False)
+    assignment_type = Column(String(40), default="scheduled", nullable=False)
+    status = Column(String(30), default="Active", nullable=False)
+    assigned_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+
+
+# 19. notifications
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    target_role = Column(String(40), nullable=True)
+    notif_type = Column(String(40), default="info", nullable=False)
+    title = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    entity_type = Column(String(40), nullable=True)
+    entity_id = Column(Integer, nullable=True)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# 20. delivery_history
+class DeliveryHistory(Base):
+    __tablename__ = "delivery_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    delivery_id = Column(Integer, ForeignKey("deliveries.id", ondelete="CASCADE"), nullable=False)
+    previous_status = Column(String(40), nullable=True)
+    new_status = Column(String(40), nullable=False)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
+    changed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text)
+    recorded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    delivery = relationship("Delivery", back_populates="history")

@@ -1,0 +1,124 @@
+const TOKEN_KEY = 'fleetopt_token';
+const USER_KEY = 'fleetopt_user';
+
+let dynamicTokenGetter = null;
+
+export function setTokenGetter(fn) {
+  dynamicTokenGetter = fn;
+}
+
+export function getToken() {
+  if (dynamicTokenGetter) {
+    const t = dynamicTokenGetter();
+    if (t) return t;
+  }
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setAuth(token, user) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function clearAuth() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiRequest(path, options = {}) {
+  const token = options.token ?? getToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401 && path !== '/api/auth/login') {
+    window.dispatchEvent(new CustomEvent('fleetopt:unauthorized'));
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    let errMsg = `Request failed (${res.status})`;
+    if (contentType.includes('application/json')) {
+      const body = await res.json();
+      if (typeof body.detail === 'string') errMsg = body.detail;
+      else if (body.detail?.message) {
+        errMsg = body.detail.errors
+          ? `${body.detail.message} ${body.detail.errors.join(' ')}`
+          : body.detail.message;
+      }
+    } else {
+      const txt = await res.text();
+      if (txt) errMsg = txt;
+    }
+    throw new Error(errMsg);
+  }
+
+  if (contentType.includes('application/json')) {
+    return res.json();
+  }
+  return res.text();
+}
+
+export function createFleetWebSocket(onEvent) {
+  const token = getToken();
+  if (!token) return null;
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${window.location.host}/ws/fleet?token=${encodeURIComponent(token)}`;
+  const ws = new WebSocket(url);
+  ws.onmessage = (evt) => {
+    try {
+      const parsed = JSON.parse(evt.data);
+      onEvent(parsed);
+    } catch {
+      // ignore malformed frame
+    }
+  };
+  const pingTimer = setInterval(() => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send('ping');
+    }
+  }, 25000);
+  ws.addEventListener('close', () => clearInterval(pingTimer));
+  return ws;
+}
+
+export const api = {
+  get: (path, token) => apiRequest(path, { token }),
+  post: (path, body, token) => apiRequest(path, { method: 'POST', body: JSON.stringify(body ?? {}), token }),
+  put: (path, body, token) => apiRequest(path, { method: 'PUT', body: JSON.stringify(body ?? {}), token }),
+  del: (path, token) => apiRequest(path, { method: 'DELETE', token }),
+  downloadCsv: async () => {
+    const token = getToken();
+    const res = await fetch('/api/analytics/export/csv', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to export report');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fleetopt_analytics_report.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};

@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: fleetopt-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fleetopt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fleetopt_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-fleetopt}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+      - ./database/postgis_schema.sql:/docker-entrypoint-initdb.d/01_postgis_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fleetopt} -d ${POSTGRES_DB:-fleetopt}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: fleetopt-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fleetopt}:${POSTGRES_PASSWORD:-fleetopt_pass}@db:5432/${POSTGRES_DB:-fleetopt}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production-fleetopt-2026}
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+      ENABLE_OSRM: ${ENABLE_OSRM:-true}
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: fleetopt-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  postgis_data:

@@ -1,0 +1,178 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, createFleetWebSocket } from './api/client';
+import { LoadingState } from './components/EmptyState';
+import Layout from './components/Layout';
+import ProtectedRoute from './components/ProtectedRoute';
+import { useAuth } from './context/AuthContext';
+import { useToast } from './context/ToastContext';
+import AdminDashboardPage from './pages/AdminDashboardPage';
+import AnalyticsPage from './pages/AnalyticsPage';
+import CargoPage from './pages/CargoPage';
+import CustomersPage from './pages/CustomersPage';
+import DashboardPage from './pages/DashboardPage';
+import DeliveriesPage from './pages/DeliveriesPage';
+import DepotsPage from './pages/DepotsPage';
+import DriverPortalPage from './pages/DriverPortalPage';
+import DriversPage from './pages/DriversPage';
+import EmergencyRecoveryPage from './pages/EmergencyRecoveryPage';
+import LiveTrackingPage from './pages/LiveTrackingPage';
+import LoginPage from './pages/LoginPage';
+import RouteOptimizationPage from './pages/RouteOptimizationPage';
+import SettingsPage from './pages/SettingsPage';
+import VehiclesPage from './pages/VehiclesPage';
+
+const MANAGE_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager'];
+const ALL_ROLES = ['Administrator', 'Logistics Manager', 'Depot Manager', 'Driver'];
+const ADMIN_ONLY = ['Administrator'];
+
+const ROUTE_ROLES = {
+  admin: ADMIN_ONLY,
+  dashboard: MANAGE_ROLES,
+  depots: MANAGE_ROLES,
+  vehicles: MANAGE_ROLES,
+  drivers: MANAGE_ROLES,
+  cargo: MANAGE_ROLES,
+  customers: MANAGE_ROLES,
+  optimization: MANAGE_ROLES,
+  tracking: ALL_ROLES,
+  emergency: MANAGE_ROLES,
+  deliveries: ALL_ROLES,
+  analytics: MANAGE_ROLES,
+  'driver-portal': ALL_ROLES,
+  settings: MANAGE_ROLES,
+};
+
+export default function App() {
+  const { user, loading, isAdmin, isDriver, passwordRecovery } = useAuth();
+  const toast = useToast();
+  const [activePage, setActivePage] = useState('dashboard');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [openEmergencies, setOpenEmergencies] = useState(0);
+  const [liveUpdates, setLiveUpdates] = useState(null);
+  const [simBusy, setSimBusy] = useState(false);
+
+  const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
+
+  useEffect(() => {
+    if (user && isAdmin) {
+      setActivePage('admin');
+    } else if (user && isDriver) {
+      setActivePage('driver-portal');
+    } else if (user) {
+      setActivePage('dashboard');
+    }
+  }, [user?.id, isAdmin, isDriver]);
+
+  useEffect(() => {
+    if (!user || isDriver) return;
+    api
+      .get('/api/dashboard/summary')
+      .then((s) => setOpenEmergencies(s?.kpis?.open_emergencies || 0))
+      .catch(() => {});
+  }, [user, isDriver, refreshKey]);
+
+  // Authenticated WebSocket listener for live GPS & emergency push alerts
+  useEffect(() => {
+    if (!user) return;
+    const ws = createFleetWebSocket((msg) => {
+      if (msg.event === 'location_update') {
+        setLiveUpdates(msg.data);
+      } else if (msg.event === 'emergency_alert') {
+        toast.emergency(
+          `BREAKDOWN: ${msg.data.registration_number}`,
+          `${msg.data.undelivered_weight_tons}t cargo awaits recovery.`
+        );
+        bumpRefresh();
+      } else if (['transfer_confirmed', 'route_update', 'delivery_update', 'simulation_reset'].includes(msg.event)) {
+        bumpRefresh();
+      }
+    });
+    return () => {
+      ws?.close();
+    };
+  }, [user, toast, bumpRefresh]);
+
+  const handleGlobalSimulateBreakdown = async () => {
+    setSimBusy(true);
+    try {
+      const bd = await api.post('/api/emergency/breakdown', {
+        reason: 'Simulated highway engine failure (Demo Scenario)',
+        severity: 'Critical',
+        reported_by_source: 'simulation',
+      });
+      toast.emergency(`Breakdown triggered: ${bd.registration_number}`, 'Opening Emergency Recovery Center...');
+      bumpRefresh();
+      setActivePage('emergency');
+    } catch (err) {
+      toast.error('Cannot simulate breakdown', err.message);
+    } finally {
+      setSimBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center">
+        <LoadingState text="Loading MARGVIA…" />
+      </div>
+    );
+  }
+
+  if (!user || passwordRecovery) {
+    return <LoginPage />;
+  }
+
+  const renderPage = () => {
+    switch (activePage) {
+      case 'admin':
+        return <AdminDashboardPage onNavigate={setActivePage} />;
+      case 'dashboard':
+        return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
+      case 'depots':
+        return <DepotsPage onRefreshAll={bumpRefresh} />;
+      case 'vehicles':
+        return <VehiclesPage onRefreshAll={bumpRefresh} />;
+      case 'drivers':
+        return <DriversPage />;
+      case 'cargo':
+        return <CargoPage />;
+      case 'customers':
+        return <CustomersPage />;
+      case 'optimization':
+        return <RouteOptimizationPage onRefreshAll={bumpRefresh} />;
+      case 'tracking':
+        return <LiveTrackingPage refreshKey={refreshKey} liveUpdates={liveUpdates} />;
+      case 'emergency':
+        return <EmergencyRecoveryPage refreshKey={refreshKey} onRefreshAll={bumpRefresh} />;
+      case 'deliveries':
+        return <DeliveriesPage refreshKey={refreshKey} />;
+      case 'analytics':
+        return <AnalyticsPage />;
+      case 'driver-portal':
+        return <DriverPortalPage onRefreshAll={bumpRefresh} />;
+      case 'settings':
+        return <SettingsPage onRefreshAll={bumpRefresh} />;
+      default:
+        return <DashboardPage onNavigate={setActivePage} refreshKey={refreshKey} />;
+    }
+  };
+
+  return (
+    <ProtectedRoute>
+      <Layout
+        activePage={activePage}
+        onNavigate={setActivePage}
+        openEmergencies={openEmergencies}
+        onSimulateBreakdown={handleGlobalSimulateBreakdown}
+        simBusy={simBusy}
+      >
+        <ProtectedRoute
+          allowedRoles={ROUTE_ROLES[activePage] || MANAGE_ROLES}
+          onFallback={() => setActivePage(isAdmin ? 'admin' : isDriver ? 'driver-portal' : 'dashboard')}
+        >
+          {renderPage()}
+        </ProtectedRoute>
+      </Layout>
+    </ProtectedRoute>
+  );
+}

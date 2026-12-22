@@ -1,0 +1,276 @@
+"""Pydantic schemas for API validation & serialization."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+# --- Auth ---
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class UserRegister(BaseModel):
+    email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    full_name: str = Field(min_length=2, max_length=150)
+    password: str = Field(min_length=6, max_length=128)
+    role: str = Field(default="Driver")
+    phone: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    full_name: str
+    role: str
+    phone: Optional[str] = None
+    driver_id: Optional[int] = None
+    managed_depot_id: Optional[int] = None
+    permissions: Dict[str, bool] = Field(default_factory=dict)
+    is_active: bool = True
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+# --- Depots ---
+class DepotBase(BaseModel):
+    code: str = Field(min_length=2, max_length=30)
+    name: str = Field(min_length=2, max_length=150)
+    address: str
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    loading_capacity_tons: float = Field(gt=0)
+    operating_status: str = "Active"
+    contact_phone: Optional[str] = None
+
+
+class DepotCreate(DepotBase):
+    pass
+
+
+class DepotUpdate(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    loading_capacity_tons: Optional[float] = Field(default=None, gt=0)
+    operating_status: Optional[str] = None
+    contact_phone: Optional[str] = None
+
+
+class InventoryAdjust(BaseModel):
+    goods_id: int
+    delta_tons: float
+
+
+# --- Drivers ---
+class DriverCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=30)
+    full_name: str = Field(min_length=2, max_length=150)
+    phone: str
+    license_number: str
+    experience_years: int = Field(default=2, ge=0)
+    status: str = "Available"
+
+
+class DriverUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    license_number: Optional[str] = None
+    experience_years: Optional[int] = Field(default=None, ge=0)
+    status: Optional[str] = None
+
+
+# --- Vehicles ---
+class VehicleCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=30)
+    registration_number: str = Field(min_length=3, max_length=40)
+    vehicle_type: str
+    max_capacity_tons: float = Field(gt=0)
+    fuel_efficiency_km_per_l: float = Field(default=4.0, gt=0)
+    assigned_driver_id: Optional[int] = None
+    assigned_depot_id: int
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    status: str = "Available"
+    last_maintenance_date: Optional[date] = None
+    next_maintenance_date: Optional[date] = None
+    maintenance_notes: Optional[str] = None
+
+
+class VehicleUpdate(BaseModel):
+    vehicle_type: Optional[str] = None
+    max_capacity_tons: Optional[float] = Field(default=None, gt=0)
+    fuel_efficiency_km_per_l: Optional[float] = Field(default=None, gt=0)
+    assigned_driver_id: Optional[int] = None
+    assigned_depot_id: Optional[int] = None
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    current_destination: Optional[str] = None
+    status: Optional[str] = None
+    last_maintenance_date: Optional[date] = None
+    next_maintenance_date: Optional[date] = None
+    maintenance_notes: Optional[str] = None
+
+
+# --- Customers ---
+class CustomerCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=30)
+    name: str
+    business_name: str
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    address: str
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    priority: str = "Medium"
+    status: str = "Active"
+
+
+class CustomerUpdate(BaseModel):
+    name: Optional[str] = None
+    business_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    address: Optional[str] = None
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    priority: Optional[str] = None
+    status: Optional[str] = None
+
+
+# --- Goods / Cargo / Orders ---
+class GoodsCreate(BaseModel):
+    code: str
+    name: str
+    category: str
+    unit: str = "tons"
+    unit_weight_tons: float = Field(default=1.0, gt=0)
+    unit_volume_m3: float = Field(default=0.5, ge=0)
+    requires_special_handling: bool = False
+    compatible_vehicle_types: List[str] = Field(default_factory=list)
+    description: Optional[str] = None
+
+
+class CargoCreate(BaseModel):
+    goods_id: int
+    quantity: float = Field(gt=0)
+    weight_tons: float = Field(gt=0)
+    volume_m3: float = Field(default=0.0, ge=0)
+    loading_depot_id: int
+    destination_customer_id: int
+    assigned_vehicle_id: Optional[int] = None
+    order_id: Optional[int] = None
+
+
+class OrderCreate(BaseModel):
+    customer_id: int
+    goods_id: int
+    requested_qty_tons: float = Field(gt=0)
+    priority: str = "Medium"
+    assigned_depot_id: Optional[int] = None
+    notes: Optional[str] = None
+
+
+# --- Optimization ---
+class OptimizationRequest(BaseModel):
+    objective: str = Field(
+        default="min_distance",
+        pattern="^(min_distance|min_cost|min_vehicles|max_utilization|min_delays)$",
+    )
+    return_to_depot: bool = True
+    use_osrm: bool = False
+    apply_routes: bool = True
+    include_assigned_orders: bool = False
+
+
+# --- Tracking ---
+class LocationUpdate(BaseModel):
+    vehicle_id: int
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    speed_kmh: float = Field(default=0.0, ge=0)
+    heading_deg: float = Field(default=0.0, ge=0, le=360)
+    source: str = Field(default="driver_app", pattern="^(simulated|driver_app|iot_tracker)$")
+
+
+# --- Emergency Recovery ---
+class BreakdownReport(BaseModel):
+    vehicle_id: Optional[int] = None
+    severity: str = "Critical"
+    reason: str = "Engine overheating & mechanical failure on highway"
+    reported_by_source: str = "admin"
+
+
+class RedistributeRequest(BaseModel):
+    breakdown_id: int
+
+
+class TransferAllocation(BaseModel):
+    cargo_id: int
+    to_vehicle_id: int
+    weight_tons: float = Field(gt=0)
+
+
+class ConfirmTransferRequest(BaseModel):
+    breakdown_id: int
+    transfers: List[TransferAllocation]
+    notes: Optional[str] = None
+
+
+class ReoptimizeRequest(BaseModel):
+    breakdown_id: int
+    return_to_depot: bool = True
+
+
+# --- Deliveries ---
+class DeliveryStatusUpdate(BaseModel):
+    status: str
+    delivered_tons: Optional[float] = None
+    customer_confirmed: Optional[bool] = None
+    notes: Optional[str] = None
+    delay_reason: Optional[str] = None
+
+
+# --- Admin Management ---
+class DriverAccountUpdate(BaseModel):
+    email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    full_name: Optional[str] = None
+    new_password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    is_active: Optional[bool] = None
+    permissions: Optional[Dict[str, bool]] = None
+
+
+class DepotAccountUpdate(BaseModel):
+    email: str = Field(min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    full_name: Optional[str] = None
+    new_password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    is_active: Optional[bool] = None
+    permissions: Optional[Dict[str, bool]] = None
+
+
+class UserPermissionsUpdate(BaseModel):
+    email: Optional[str] = Field(default=None, min_length=5, max_length=255, pattern=EMAIL_PATTERN)
+    role: Optional[str] = None
+    is_active: Optional[bool] = None
+    permissions: Optional[Dict[str, bool]] = None
+    new_password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+
+
+# --- Settings ---
+class SimulationConfigUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    speed_multiplier: Optional[float] = Field(default=None, ge=0.5, le=40.0)
+    tick_seconds: Optional[float] = Field(default=None, ge=0.5, le=15.0)

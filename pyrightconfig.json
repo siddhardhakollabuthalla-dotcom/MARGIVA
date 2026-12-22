@@ -1,0 +1,8 @@
+{
+  "include": ["optimization", "backend"],
+  "exclude": ["**/__pycache__", "frontend", ".pytest_cache"],
+  "extraPaths": [".", "backend"],
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "basic",
+  "reportMissingImports": "warning"
+}
