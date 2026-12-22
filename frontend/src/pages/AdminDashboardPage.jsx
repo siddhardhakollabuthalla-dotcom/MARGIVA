@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
 export default function AdminDashboardPage({ onNavigate }) {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, changePassword } = useAuth();
   const toast = useToast();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('approvals');
@@ -19,6 +19,33 @@ export default function AdminDashboardPage({ onNavigate }) {
   // Account edit modal (driver or depot)
   const [editTarget, setEditTarget] = useState(null); // { kind: 'driver' | 'depot' | 'user', row }
   const [editForm, setEditForm] = useState({ email: '', full_name: '', new_password: '', role: 'Driver' });
+
+  // Admin self password change modal
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [pwdForm, setPwdForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
+
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    if (pwdForm.new_password.length < 6) {
+      toast.error('Password too short', 'Use at least 6 characters.');
+      return;
+    }
+    if (pwdForm.new_password !== pwdForm.confirm_password) {
+      toast.error('Passwords do not match', 'Re-enter the same new password in both fields.');
+      return;
+    }
+    setBusyKey('self-pwd');
+    try {
+      await changePassword(pwdForm.current_password.trim(), pwdForm.new_password);
+      toast.success('Password updated', 'Your Administrator password has been changed.');
+      setPwdOpen(false);
+      setPwdForm({ current_password: '', new_password: '', confirm_password: '' });
+    } catch (err) {
+      toast.error('Password update failed', err.message);
+    } finally {
+      setBusyKey('');
+    }
+  };
 
   const load = async () => {
     try {
@@ -175,9 +202,14 @@ export default function AdminDashboardPage({ onNavigate }) {
             Change driver &amp; depot emails, reset passwords, and grant or revoke access and permissions.
           </p>
         </div>
-        <button onClick={() => onNavigate('dashboard')} className="btn-secondary">
-          Open operations overview
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => setPwdOpen(true)} className="btn-primary inline-flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5" /> Change my password
+          </button>
+          <button onClick={() => onNavigate('dashboard')} className="btn-secondary">
+            Open operations overview
+          </button>
+        </div>
       </div>
 
       {/* KPI ledger strip */}
@@ -564,6 +596,58 @@ export default function AdminDashboardPage({ onNavigate }) {
             <button type="button" onClick={() => setEditTarget(null)} className="btn-secondary">Cancel</button>
             <button type="submit" disabled={busyKey === 'modal'} className="btn-primary">
               {busyKey === 'modal' ? 'Saving…' : 'Save account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin Change Own Password Modal */}
+      <Modal
+        open={pwdOpen}
+        onClose={() => setPwdOpen(false)}
+        title="Change Administrator Password"
+      >
+        <form onSubmit={handleChangeOwnPassword} className="space-y-3.5">
+          <div>
+            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">
+              Current password (optional for Administrator)
+            </label>
+            <input
+              type="password"
+              className="input-dark"
+              value={pwdForm.current_password}
+              onChange={(e) => setPwdForm({ ...pwdForm, current_password: e.target.value })}
+              placeholder="Leave blank if you don't want to re-enter"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">New password</label>
+            <input
+              required
+              minLength={6}
+              type="password"
+              className="input-dark"
+              value={pwdForm.new_password}
+              onChange={(e) => setPwdForm({ ...pwdForm, new_password: e.target.value })}
+              placeholder="At least 6 characters"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-medium text-[#5D5B55] block mb-1">Confirm new password</label>
+            <input
+              required
+              minLength={6}
+              type="password"
+              className="input-dark"
+              value={pwdForm.confirm_password}
+              onChange={(e) => setPwdForm({ ...pwdForm, confirm_password: e.target.value })}
+              placeholder="Re-enter new password"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setPwdOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={busyKey === 'self-pwd'} className="btn-primary">
+              {busyKey === 'self-pwd' ? 'Updating…' : 'Update password'}
             </button>
           </div>
         </form>

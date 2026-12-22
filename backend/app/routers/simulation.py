@@ -58,6 +58,6 @@ async def reset_simulation(
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("Administrator", "Logistics Manager")),
 ):
-    result = seed_database(db, force_reset=True)
+    result = seed_database(db, force_reset=True, include_demo=False)
     await ws_manager.broadcast("simulation_reset", result)
     return {"reset": True, **result}

@@ -42,36 +42,8 @@ from .models import (
 )
 
 
-def seed_database(db: Session, force_reset: bool = False) -> dict:
-    """Seed 3 depots, 10 trucks, 5 drivers, 20 customers, goods, cargo, and initial active routes."""
-    if force_reset:
-        # Delete in FK-safe dependency order
-        for model in (
-            DeliveryHistory,
-            Notification,
-            VehicleAssignment,
-            CargoTransfer,
-            Breakdown,
-            VehicleLocation,
-            Delivery,
-            Cargo,
-            RouteStop,
-            Route,
-            OptimizationRun,
-            Order,
-            Inventory,
-            Vehicle,
-            Driver,
-            Customer,
-            Goods,
-            Depot,
-        ):
-            db.query(model).delete()
-        db.commit()
-    elif db.query(Depot).count() > 0:
-        return {"status": "already_seeded"}
-
-    # 1. Roles & Users (preserve users on scenario reset)
+def ensure_roles_and_admin(db: Session) -> dict:
+    """Ensure the 5 system roles exist and bootstrap an Administrator only when env vars are provided."""
     roles_map = {}
     for rname, rdesc in [
         ("Administrator", "Full platform control over depots, fleet, optimization, and recovery"),
@@ -87,6 +59,66 @@ def seed_database(db: Session, force_reset: bool = False) -> dict:
             db.flush()
         roles_map[rname] = role
 
+    admin_email = os.getenv("SEED_ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "")
+    if admin_email and admin_password:
+        existing_admin = db.query(User).filter(User.email == admin_email).first()
+        if not existing_admin:
+            db.add(
+                User(
+                    email=admin_email,
+                    full_name=os.getenv("SEED_ADMIN_NAME", "Administrator"),
+                    password_hash=hash_password(admin_password),
+                    role_id=roles_map["Administrator"].id,
+                    is_active=True,
+                    approval_status="Approved",
+                )
+            )
+    db.commit()
+    return roles_map
+
+
+def clear_non_admin_data(db: Session) -> None:
+    """Delete all operational/demo rows and non-Administrator users, keeping roles & admins intact."""
+    for model in (
+        DeliveryHistory,
+        Notification,
+        VehicleAssignment,
+        CargoTransfer,
+        Breakdown,
+        VehicleLocation,
+        Delivery,
+        Cargo,
+        RouteStop,
+        Route,
+        OptimizationRun,
+        Order,
+        Inventory,
+        Vehicle,
+        Driver,
+        Customer,
+        Goods,
+        Depot,
+    ):
+        db.query(model).delete()
+    admin_role = db.query(Role).filter(Role.name == "Administrator").first()
+    if admin_role:
+        db.query(User).filter(User.role_id != admin_role.id).delete()
+    db.commit()
+
+
+def seed_database(db: Session, force_reset: bool = False, include_demo: bool = False) -> dict:
+    """Bootstrap roles & optional admin account. Demo fixtures are ONLY loaded when include_demo=True."""
+    if force_reset:
+        clear_non_admin_data(db)
+
+    roles_map = ensure_roles_and_admin(db)
+    if not include_demo:
+        return {"status": "clean_no_defaults"}
+
+    if not force_reset and db.query(Depot).count() > 0:
+        return {"status": "already_seeded"}
+
     def get_or_create_user(email: str, name: str, pwd: str, role_name: str, phone: str) -> User:
         u = db.query(User).filter(User.email == email).first()
         if not u:
@@ -101,9 +133,10 @@ def seed_database(db: Session, force_reset: bool = False) -> dict:
             db.flush()
         return u
 
-    admin_email = os.getenv("SEED_ADMIN_EMAIL", "siddhardhakollabuthalla@gmail.com")
-    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "ChangeMe123!")
-    get_or_create_user(admin_email, "Siddhardha Kollabuthalla", admin_password, "Administrator", "+91-98480-10001")
+    admin_email = os.getenv("SEED_ADMIN_EMAIL", "admin@test.local").strip().lower()
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "")
+    if admin_password:
+        get_or_create_user(admin_email, "Test Administrator", admin_password, "Administrator", "+91-98480-10001")
     get_or_create_user("manager@fleetopt.local", "Priya Nair", "manager123", "Logistics Manager", "+91-98480-10002")
     driver_user = get_or_create_user("driver@fleetopt.local", "Ravi Kumar", "driver123", "Driver", "+91-98480-20001")
 

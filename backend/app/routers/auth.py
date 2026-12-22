@@ -23,7 +23,7 @@ from ..auth import (
 from ..config import get_settings
 from ..database import get_db
 from ..models import Customer, Depot, Notification, Role, User
-from ..schemas import RegisterResponse, SupabaseSyncRequest, TokenOut, UserLogin, UserOut, UserRegister
+from ..schemas import ChangePasswordRequest, RegisterResponse, SupabaseSyncRequest, TokenOut, UserLogin, UserOut, UserRegister
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 optional_bearer = HTTPBearer(auto_error=False)
@@ -302,3 +302,28 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     return _user_out(current_user)
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Allow authenticated users to change their password.
+    Administrators can update their password anytime without entering the current password;
+    other roles must provide a valid current password.
+    """
+    role_name = current_user.role.name if current_user.role else "Customer"
+    if role_name != "Administrator":
+        if not payload.current_password:
+            raise HTTPException(status_code=400, detail="Current password is required.")
+        if not verify_password(payload.current_password, current_user.password_hash):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    elif payload.current_password:
+        if not verify_password(payload.current_password, current_user.password_hash):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    current_user.password_hash = hash_password(payload.new_password)
+    db.commit()
+    return {"status": "ok", "message": "Password updated successfully."}

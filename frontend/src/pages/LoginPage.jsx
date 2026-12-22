@@ -4,12 +4,6 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
-const DEMO_ACCOUNTS = [
-  { label: 'Admin', email: 'siddhardhakollabuthalla@gmail.com', pwd: '', role: 'Enter password' },
-  { label: 'Manager', email: 'manager@fleetopt.local', pwd: 'manager123', role: 'Operations' },
-  { label: 'Driver', email: 'driver@fleetopt.local', pwd: 'driver123', role: 'Mobile view' },
-];
-
 const SIGNUP_ROLES = [
   { value: 'Customer', label: 'User (Customer)', requiresApproval: false, hint: 'Instant access to place orders & track deliveries.' },
   { value: 'Driver', label: 'Driver', requiresApproval: true, hint: 'Requires Administrator approval before sign-in.' },
@@ -21,7 +15,7 @@ export default function LoginPage() {
   const { login, register, resetPassword, updatePassword, passwordRecovery, supabaseEnabled } = useAuth();
   const toast = useToast();
   const [mode, setMode] = useState('login');
-  const [email, setEmail] = useState('siddhardhakollabuthalla@gmail.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -86,24 +80,6 @@ export default function LoginPage() {
       }
     } catch (err) {
       toast.error('Access notice', err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const quickLogin = async (acc) => {
-    setEmail(acc.email);
-    setPassword(acc.pwd);
-    if (!acc.pwd) {
-      toast.info('Admin email filled', 'Enter your administrator password to sign in.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await login(acc.email, acc.pwd);
-      toast.success(`Signed in as ${acc.label}`);
-    } catch (err) {
-      toast.error('Login failed', err.message);
     } finally {
       setBusy(false);
     }
@@ -316,28 +292,6 @@ export default function LoginPage() {
                   ) : (
                     <>Already registered? <button type="button" onClick={() => setMode('login')} className="text-[#141413] font-semibold hover:underline">Sign in</button></>
                   )}
-                </div>
-              )}
-
-              {mode === 'login' && !passwordRecovery && (
-                <div className="mt-6 pt-5 border-t border-[#E2DFD7]">
-                  <div className="text-[10.5px] uppercase tracking-[0.07em] font-semibold text-[#8A877F] mb-2">
-                    Demo credentials
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {DEMO_ACCOUNTS.map((acc) => (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => quickLogin(acc)}
-                        className="px-2.5 py-2 rounded-[4px] border border-[#E2DFD7] hover:border-[#141413] bg-[#FAF9F6] text-left transition-colors"
-                      >
-                        <div className="text-[11.5px] font-semibold text-[#141413]">{acc.label}</div>
-                        <div className="text-[10px] text-[#6E6B63]">{acc.role}</div>
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
             </>

@@ -4,13 +4,6 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const AuthContext = createContext(null);
 
-const DEMO_EMAILS = new Set([
-  'siddhardhakollabuthalla@gmail.com',
-  'admin@fleetopt.local',
-  'manager@fleetopt.local',
-  'driver@fleetopt.local',
-]);
-
 const PENDING_REQ_KEY = 'margvia_pending_role_req';
 
 function savePendingRoleReq(req) {
@@ -163,7 +156,8 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     const normalized = email.trim().toLowerCase();
 
-    // Try Supabase Auth first when configured
+    // Try Supabase Auth first when configured; fall back to backend DB auth so
+    // accounts whose passwords are managed by the Admin Console always work.
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: normalized,
@@ -174,10 +168,6 @@ export function AuthProvider({ children }) {
         setSession(data.session);
         const profile = await syncProfileFromBackend(data.session.access_token, 'supabase', data.session.user?.email || normalized);
         return profile;
-      }
-      // If it is not one of the seeded local demo accounts, surface the real Supabase error
-      if (!DEMO_EMAILS.has(normalized)) {
-        throw new Error(error?.message || 'Invalid email or password.');
       }
     }
 
@@ -311,6 +301,16 @@ export function AuthProvider({ children }) {
     setPasswordRecovery(false);
   };
 
+  const changePassword = async (currentPassword, newPassword) => {
+    await api.post('/api/auth/change-password', {
+      current_password: currentPassword || undefined,
+      new_password: newPassword,
+    });
+    if (isSupabaseConfigured && supabase && authProvider === 'supabase') {
+      await supabase.auth.updateUser({ password: newPassword });
+    }
+  };
+
   const logout = async () => {
     if (isSupabaseConfigured && supabase && authProvider === 'supabase') {
       await supabase.auth.signOut();
@@ -340,6 +340,7 @@ export function AuthProvider({ children }) {
         register,
         resetPassword,
         updatePassword,
+        changePassword,
         logout,
         canManage,
         isAdmin,

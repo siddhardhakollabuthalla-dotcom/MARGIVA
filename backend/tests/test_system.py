@@ -20,9 +20,12 @@ TEST_DB = ROOT / "backend" / "test_fleetopt.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["GPS_SIMULATION_ENABLED"] = "false"
 os.environ["ENABLE_OSRM"] = "false"
+os.environ["SEED_ADMIN_EMAIL"] = "siddhardhakollabuthalla@gmail.com"
 os.environ["SEED_ADMIN_PASSWORD"] = "TestAdminPass123!"
 
+from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.seed import seed_database  # noqa: E402
 from optimization.cargo_redistribution import plan_cargo_redistribution  # noqa: E402
 from optimization.constraints import (  # noqa: E402
     check_vehicle_capacity,
@@ -37,6 +40,11 @@ def client():
     if TEST_DB.exists():
         TEST_DB.unlink()
     with TestClient(app) as c:
+        db = SessionLocal()
+        try:
+            seed_database(db, force_reset=True, include_demo=True)
+        finally:
+            db.close()
         yield c
     if TEST_DB.exists():
         try:
@@ -326,10 +334,7 @@ def test_full_api_and_emergency_recovery_flow(client: TestClient):
     assert any(r["value"] == "Customer" and not r["requires_approval"] for r in cfg.json()["signup_roles"])
     assert any(r["value"] == "Depot Manager" and r["requires_approval"] for r in cfg.json()["signup_roles"])
 
-    # Reset simulation restores clean initial state, then test MD-CVRP Optimization
-    reset = client.post("/api/simulation/reset", headers=admin_hdr)
-    assert reset.status_code == 200 and reset.json()["reset"] is True
-
+    # Test MD-CVRP Optimization on the explicitly seeded test dataset
     opt = client.post(
         "/api/optimization/run",
         json={"objective": "min_distance", "return_to_depot": True, "apply_routes": True},
@@ -344,3 +349,29 @@ def test_full_api_and_emergency_recovery_flow(client: TestClient):
     all_v = client.get("/api/vehicles", headers=admin_hdr).json()
     for v in all_v:
         assert v["current_cargo_tons"] <= v["max_capacity_tons"] + 1e-4
+
+    # Reset simulation removes all non-admin/default data (keeps roles & Admin only)
+    reset = client.post("/api/simulation/reset", headers=admin_hdr)
+    assert reset.status_code == 200 and reset.json()["reset"] is True
+    assert reset.json()["status"] == "clean_no_defaults"
+    clean_dash = client.get("/api/dashboard/summary", headers=admin_hdr).json()
+    assert clean_dash["kpis"]["total_depots"] == 0
+    assert clean_dash["kpis"]["total_trucks"] == 0
+    assert clean_dash["kpis"]["total_customers"] == 0
+
+    # Admin can change their own password anytime (even without current password)
+    chg = client.post(
+        "/api/auth/change-password",
+        json={"new_password": "NewAdminPassword99!"},
+        headers=admin_hdr,
+    )
+    assert chg.status_code == 200, chg.text
+    assert client.post(
+        "/api/auth/login",
+        json={"email": "siddhardhakollabuthalla@gmail.com", "password": "TestAdminPass123!"},
+    ).status_code == 401
+    new_login = client.post(
+        "/api/auth/login",
+        json={"email": "siddhardhakollabuthalla@gmail.com", "password": "NewAdminPassword99!"},
+    )
+    assert new_login.status_code == 200 and new_login.json()["user"]["role"] == "Administrator"
